@@ -1525,7 +1525,8 @@ function actViolations(u, b){
       push('patientDel', 'حذف ملف مريض — للمدير بس (أو اعمل له أرشفة)'); continue;
     }
     const act = DEL_ACT[coll];
-    if(act && !hasAct(u, act)) push(act, (ACT_NAME[act] || act) + ' — حذف ' + coll + ' #' + id);
+    /* 0.36.225: الحذف للي معاه صلاحية حذف/أرشفة أو فعل الحذف الخاص بالمجموعة بس */
+    if(!hasAct(u, 'deleteRec') && !(act && hasAct(u, act)) && !(CHAT_COLLS.includes(coll) && chatManage(u))) push(act || 'deleteRec', 'حذف/أرشفة ' + coll + ' #' + id + ' — محتاج صلاحية حذف');
   }
   for(const coll in ops) for(const r of (ops[coll] || [])){
     if(!r || r.id == null) continue;
@@ -1534,7 +1535,8 @@ function actViolations(u, b){
     /* HMS: الحذف الناعم/الإلغاء = حذف في الصلاحيات */
     if(old && ((!old.deleted && r.deleted) || (!old.canceled && r.canceled && ['invoices','pays','prepays','refunds','charges','compPays','supPays'].includes(coll)))){
       const act = DEL_ACT[coll] || (coll === 'patients' ? 'patientDel' : null);
-      if(act && !hasAct(u, act)) push(act, (ACT_NAME[act] || act) + ' — حذف/إلغاء ' + coll + ' #' + r.id);
+      if(!hasAct(u, 'deleteRec') && !hasAct(u, 'cancelRec') && !(act && hasAct(u, act)) && !(CHAT_COLLS.includes(coll) && chatManage(u)))
+        push(act || 'deleteRec', 'حذف/إلغاء ' + coll + ' #' + r.id + ' — محتاج صلاحية حذف أو إلغاء');
     }
     if(coll === 'audit' && old) push('cfgEdit', 'تعديل سجل تدقيق موجود');
     if(coll === 'items' && !hasAct(u, 'stockEdit')) push('stockEdit', 'تعديل أصناف المخزون');
@@ -3547,6 +3549,15 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
           }
           _row.updatedAt = nowISO();
           _row.updatedBy = _actor.u; _row.updatedByName = _actor.name; _row.updatedByRole = _actor.role;
+          if (_row.deleted && !(_prevRow && _prevRow.deleted)) {
+            _row.archivedBy = _actor.u; _row.archivedByName = _actor.name; _row.archivedByRole = _actor.role; _row.archivedAt = nowISO();
+          } else if (!_row.deleted && _prevRow && _prevRow.deleted) {
+            _row.restoredBy = _actor.u; _row.restoredByName = _actor.name; _row.restoredAt = nowISO();
+            delete _row.archivedBy; delete _row.archivedByName; delete _row.archivedByRole; delete _row.archivedAt;
+          } else if (_prevRow && _prevRow.archivedBy) {
+            _row.archivedBy = _prevRow.archivedBy; _row.archivedByName = _prevRow.archivedByName || '';
+            _row.archivedByRole = _prevRow.archivedByRole || ''; _row.archivedAt = _prevRow.archivedAt || '';
+          }
           up.run(String(coll), +r.id, JSON.stringify(_row)); n++;
           if (String(coll) !== 'audit') {
             try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), _actor.u, 'rec',
@@ -3737,7 +3748,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
       if (!incoming.length) return send(res, 400, { ok: false, error: 'قائمة المستخدمين فاضية — الحفظ اترفض عشان الحسابات ما تتمسحش' });
       if (!incoming.some(x => x && x.role === 'admin' && !x.disabled))
         return send(res, 400, { ok: false, error: 'لازم يفضل مدير مستشفى واحد على الأقل مفعّل' });
-      const _ROLES = ['admin','dev','reception','doctor','nurse','pharmacist','lab','radiology','purch','cashier','fin','hr','quality','maint','claims','ops','er','accEmp','user','nursing'];
+      const _ROLES = ['admin','dev','reception','doctor','nurse','pharmacist','lab','radiology','purch','cashier','fin','hr','quality','maint','claims','ops','er','accEmp','nurseMgr','receptionMgr','labMgr','pharmacyMgr','hrMgr','qualityMgr','maintMgr','user','nursing'];
       const _seenU = new Set();
       for (const x of incoming) {
         if (!x || typeof x !== 'object') return send(res, 400, { ok: false, error: 'بيانات مستخدم غير صالحة' });
