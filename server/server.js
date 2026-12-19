@@ -1233,10 +1233,60 @@ function auth(req) {
 }
 
 /* ---------- أدوات HTTP ---------- */
-function send(res, code, obj) {
-  const b = Buffer.from(JSON.stringify(obj));
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length });
-  res.end(b);
+/* HMS load-test fix: ردود JSON الكبيرة (الحالة كاملة) بتتضغط gzip — من غيرها
+   سحب الحالة على قاعدة سنين كان ١٢٠MB خام لكل جهاز. */
+function sendRaw(req, res, code, buf, gzBuf) {
+  const acceptGz = req && /gzip/i.test(String(req.headers['accept-encoding'] || ''));
+  if (acceptGz && gzBuf) {
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Encoding': 'gzip', 'Content-Length': gzBuf.length });
+    return res.end(gzBuf);
+  }
+  if (acceptGz && buf.length > 65536) {
+    const gz = zlib.gzipSync(buf, { level: 6 });
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Encoding': 'gzip', 'Content-Length': gz.length });
+    return res.end(gz);
+  }
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': buf.length });
+  res.end(buf);
+}
+function send(res, code, obj, req) {
+  sendRaw(req, res, code, Buffer.from(JSON.stringify(obj)));
+}
+/* HMS load-test fix: كاش الحالة المفلترة مُسلسلة+مضغوطة لكل (نسخة بيانات × صلاحيات).
+   قبلها كل سحب حالة كان بيقرأ ويفك JSON كل السجلات من الصفر: ١٤ جهاز = ١١٠ ثانية
+   وذاكرة ٢.٤GB. الكاش بيتلغي تلقائيًا مع أي حفظ (رقم النسخة بيزيد). */
+const _stateCache = { ver: -1, map: new Map() };
+function stateSig(u) {
+  const pages = userPages(u);
+  return (u && u.role || '') + '|' + (pages === null ? 'ALL' : pages.slice().sort().join(','));
+}
+function filteredStateJson(u) {
+  const ver = getVer();
+  if (_stateCache.ver !== ver) { _stateCache.ver = ver; _stateCache.map.clear(); }
+  const sig = stateSig(u);
+  let hit = _stateCache.map.get(sig);
+  if (!hit) {
+    if (_stateCache.map.size >= 4) _stateCache.map.clear();
+    hit = { json: JSON.stringify(filterState(u, fullState())), gz: null, bodyGz: null, bodyVer: -1 };
+    _stateCache.map.set(sig, hit);
+  }
+  return hit;
+}
+function sendState(req, res, a) {
+  const hit = filteredStateJson(a.u);
+  const ver = getVer();
+  if (!hit.bodyGz || hit.bodyVer !== ver) {
+    const writable = isAdmin(a.u) ? 'null'
+      : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c)).concat(['audit']));
+    const body = '{"ok":true,"version":' + ver + ',"state":' + hit.json +
+      ',"lan":' + JSON.stringify(lanAddresses()) +
+      ',"port":' + ((server.address() || {}).port || PORT0) +
+      ',"writable":' + writable + '}';
+    hit.bodyBuf = Buffer.from(body);
+    hit.bodyGz = zlib.gzipSync(hit.bodyBuf, { level: 6 });
+    hit.bodyVer = ver;
+  }
+  sendRaw(req, res, 200, hit.bodyBuf, hit.bodyGz);
 }
 function readRaw(req, limit) {
   return new Promise((resolve, reject) => {
@@ -1359,26 +1409,37 @@ function serveStatic(req, res, u) {
 
 /* ---------- أرقام الفواتير: منع التكرار ---------- */
 function fixInvoiceNumbers() {
-  const rows = st("SELECT id,json FROM rec WHERE coll='invoices'").all();
+  /* HMS load-test fix: الرقم بس من SQL (json_extract) من غير فك JSON كل فاتورة —
+     قبلها كل حفظ كان بيقرأ ويفك كل فواتير السنين. السجل الكامل بيتقرأ للمكرر بس. */
+  let rows;
+  try { rows = st("SELECT id, json_extract(json,'$.no') AS no FROM rec WHERE coll='invoices'").all(); }
+  catch (_) { rows = st("SELECT id,json FROM rec WHERE coll='invoices'").all().map(r => ({ id: r.id, no: (JSON.parse(r.json) || {}).no })); }
   if (!rows.length) return [];
-  const list = rows.map(r => ({ id: r.id, o: JSON.parse(r.json) }));
   /* 0.36.171: الأرقام اللي من نوع INV-2026-0001 كانت بتتحسب NaN فكلها تتحسب «مكررة» وتترقم 1,2,3 —
      ده كان بيضيّع ترقيم السيرفر. دلوقتي الأرقام الرقمية بس هي اللي بتتصحح. */
-  const numOf = o => { const t = String((o && o.no) == null ? '' : o.no).trim(); return /^\d+$/.test(t) ? +t : 0; };
+  const numOf = v => { const t = String(v == null ? '' : v).trim(); return /^\d+$/.test(t) ? +t : 0; };
   let maxNo = 0;
-  for (const x of list) { const n = numOf(x.o); if (n > maxNo) maxNo = n; }
   const by = new Map();
-  for (const x of list) { const n = numOf(x.o); if (n <= 0) continue; if (!by.has(n)) by.set(n, []); by.get(n).push(x); }
+  for (const x of rows) {
+    const n = numOf(x.no);
+    if (n > maxNo) maxNo = n;
+    if (n <= 0) continue;
+    if (!by.has(n)) by.set(n, []);
+    by.get(n).push(x.id);
+  }
   const fixed = [];
   const upd = st("UPDATE rec SET json=? WHERE coll='invoices' AND id=?");
-  for (const [n, arr] of by) {
-    if (n <= 0 || arr.length < 2) continue;
-    arr.sort((a, b) => a.id - b.id);
-    for (let i = 1; i < arr.length; i++) {
+  const getOne = st("SELECT json FROM rec WHERE coll='invoices' AND id=?");
+  for (const [n, ids] of by) {
+    if (ids.length < 2) continue;
+    ids.sort((a, b) => a - b);
+    for (let i = 1; i < ids.length; i++) {
       maxNo++;
-      const o = arr[i].o; o.no = String(maxNo);
-      upd.run(JSON.stringify(o), arr[i].id);
-      fixed.push({ id: arr[i].id, no: o.no });
+      const row = getOne.get(ids[i]);
+      if (!row) continue;
+      const o = JSON.parse(row.json); o.no = String(maxNo);
+      upd.run(JSON.stringify(o), ids[i]);
+      fixed.push({ id: ids[i], no: o.no });
     }
   }
   return fixed;
@@ -1604,8 +1665,24 @@ async function handleApi(req, res, url) {
   if (p === '/api/bootstrap') {
     /* 0.36.195: نفس قايمة writable اللي /api/state بيبعتها — من غيرها أول حفظ على قاعدة فاضية
        كان بيتخطى كل المجموعات بصمت (SEEN فاضي) والبيانات تتوه من غير أي رسالة */
-    return send(res, 200, { ok: true, ver: APP_VER, version: getVer(), state: filterState(a.u, fullState()), users: visUsers(a.u), backupAt: metaGet('backupAt') || null, lan: lanAddresses(), port: (server.address() || {}).port || PORT0, time: nowISO(),
-      writable: (a && isAdmin(a.u)) ? null : Object.keys(COLL_PAGES).filter(c => canColl(a.u, c)).concat(['audit']) });
+    const _hit = filteredStateJson(a.u);
+    const _writable = isAdmin(a.u) ? 'null'
+      : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c)).concat(['audit']));
+    const _usersJson = JSON.stringify(visUsers(a.u));
+    const _bootKey = getVer() + '|' + crypto.createHash('sha256').update(_usersJson).digest('hex').slice(0, 12) +
+      '|' + (metaGet('backupAt') || '');
+    if (!_hit.bootGz || _hit.bootKey !== _bootKey) {
+      const _body = '{"ok":true,"ver":' + JSON.stringify(APP_VER) + ',"version":' + getVer() +
+        ',"state":' + _hit.json + ',"users":' + _usersJson +
+        ',"backupAt":' + JSON.stringify(metaGet('backupAt') || null) +
+        ',"lan":' + JSON.stringify(lanAddresses()) +
+        ',"port":' + ((server.address() || {}).port || PORT0) +
+        ',"time":' + JSON.stringify(nowISO()) + ',"writable":' + _writable + '}';
+      _hit.bootBuf = Buffer.from(_body);
+      _hit.bootGz = zlib.gzipSync(_hit.bootBuf, { level: 6 });
+      _hit.bootKey = _bootKey;
+    }
+    return sendRaw(req, res, 200, _hit.bootBuf, _hit.bootGz);
   }
 
   if (p === '/api/version') return send(res, 200, { ok: true, version: getVer(), time: nowISO() });
@@ -1960,9 +2037,8 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ok: true, locks: out });
   }
 
-  if (p === '/api/state') return send(res, 200, { ok: true, version: getVer(), state: filterState(a.u, fullState()), lan: lanAddresses(), port: (server.address() || {}).port || PORT0,
-    /* 0.36.130: المجموعات اللي المستخدم ده يقدر يكتب فيها — العميل بيبعت الفروق عليها بس */
-    writable: (a && isAdmin(a.u)) ? null : Object.keys(COLL_PAGES).filter(c => canColl(a.u, c)).concat(['audit']) });
+  /* 0.36.130: writable = المجموعات اللي المستخدم ده يقدر يكتب فيها — العميل بيبعت الفروق عليها بس */
+  if (p === '/api/state') return sendState(req, res, a);
 
   /* ---------- تحديث البرنامج (0.10.0) ---------- */
   if (p === '/api/update/check' && m === 'POST') {
@@ -2475,7 +2551,12 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
           let row = st('SELECT last FROM docno WHERE code=? AND year=0').get(code);
           if (!row) {
             let mx = 0;
-            for (const x of dbCollRows(coll)) { const t = String((x && x.no) == null ? '' : x.no).trim(); if (/^\d+$/.test(t)) mx = Math.max(mx, +t); }
+            try {
+              const r2 = st("SELECT MAX(CAST(json_extract(json,'$.no') AS INTEGER)) AS mx FROM rec WHERE coll=? AND json_extract(json,'$.no') GLOB '[0-9]*'").get(coll);
+              mx = +(r2 && r2.mx) || 0;
+            } catch (_) {
+              for (const x of dbCollRows(coll)) { const t = String((x && x.no) == null ? '' : x.no).trim(); if (/^\d+$/.test(t)) mx = Math.max(mx, +t); }
+            }
             const cfg = metaGet('cfg') || {};
             mx = Math.max(mx, (+cfg[cfgKey] || 1) - 1);
             st('INSERT INTO docno(code,year,last) VALUES(?,0,?)').run(code, mx);
@@ -2548,7 +2629,8 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
           }
           if (_chg) metaSet('cfg', _cfg);
         }
-        const fixed = fixInvoiceNumbers();
+        /* HMS load-test fix: تصحيح أرقام الفواتير بس لما الحفظ يلمس فواتير فعلًا */
+        const fixed = ((b.ops && b.ops.invoices) || (b.del && b.del.invoices)) ? fixInvoiceNumbers() : [];
         const version = bumpVer();
         st('INSERT INTO saves(save_id,at) VALUES(?,?)').run(saveId, nowISO());
         st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'save', JSON.stringify({ n, version, fixed: fixed.length }));
@@ -3144,25 +3226,56 @@ function bootDbCheck() {
     try { fs.writeFileSync(path.join(DATA, 'empty-db-warning.json'), JSON.stringify(DB_WARN, null, 2), 'utf8'); } catch (_) { }
   } catch (e) { log('db check failed', e.message); }
 }
-/* 0.34.0: نسخة أمان عند كل إقلاع — لو حصل أي مسح بالغلط، آخر حالة معروفة موجودة على القرص */
-if (!process.argv.includes('--close-run')) try {
-  /* 0.36.107: نسخة الإقلاع بقت مشفرة زي كل النسخ — مفيش ملف قاعدة مفتوح في فولدر النسخ */
-  const bootName = 'startup-' + ymd() + '-' + String(Date.now()).slice(-6) + '.db.nhbak';
-  const total0 = st('SELECT COUNT(*) c FROM rec').get().c;
-  if (total0 > 0) {
-    const _tmp0 = path.join(BKD, '.boot-' + Date.now() + '.db');
-    db.exec("VACUUM INTO '" + _tmp0.replace(/'/g, "''") + "'");
-    fs.writeFileSync(path.join(BKD, bootName), bkkey.seal(fs.readFileSync(_tmp0)));
-    try { fs.rmSync(_tmp0, { force: true }); } catch (_) { }
-    const list = fs.readdirSync(BKD).filter(f => /^startup-.*\.db(\.nhbak)?$/.test(f)).sort();
-    while (list.length > 10) { const f = list.shift(); try { fs.unlinkSync(path.join(BKD, f)); } catch (_) {} }
-    log('boot snapshot', bootName, 'rows', total0);
-  }
-  metaSet('lastBoot', { at: nowISO(), rows: total0 });
-} catch (e) { log('boot snapshot failed', e.message); }
+/* 0.34.0: نسخة أمان عند كل إقلاع — لو حصل أي مسح بالغلط، آخر حالة معروفة موجودة على القرص.
+   HMS load-test fix: النسخة بتتعمل في عملية منفصلة بعد ما السيرفر يبدأ يسمع،
+   عشان VACUUM+تشفير قاعدة سنين ما يجمّدش الإقلاع ولا الشغل (كان ١١ ثانية قبل أول رد). */
+function bootSnapshotAsync() {
+  try {
+    const total0 = st('SELECT COUNT(*) c FROM rec').get().c;
+    metaSet('lastBoot', { at: nowISO(), rows: total0 });
+    if (!total0) return;
+    const bootName = 'startup-' + ymd() + '-' + String(Date.now()).slice(-6) + '.db.nhbak';
+    const script = [
+      "const fs=require('fs'),path=require('path');",
+      "const {DatabaseSync}=require('node:sqlite');",
+      "const [dbf,bkd,root,data,bootName]=process.argv.slice(1);",
+      "const bkkey=require(path.join(root,'bkkey.js')).makeKeys(data);",
+      "const tmp=path.join(bkd,'.boot-'+Date.now()+'.db');",
+      "const d=new DatabaseSync(dbf,{readOnly:true});",
+      "d.exec(\"VACUUM INTO '\"+tmp.replace(/'/g,\"''\")+\"'\"); d.close();",
+      "fs.writeFileSync(path.join(bkd,bootName),bkkey.seal(fs.readFileSync(tmp)));",
+      "try{fs.rmSync(tmp,{force:true})}catch(_){}",
+      "const list=fs.readdirSync(bkd).filter(f=>/^startup-.*\\.db(\\.nhbak)?$/.test(f)).sort();",
+      "while(list.length>10){const f=list.shift();try{fs.unlinkSync(path.join(bkd,f))}catch(_){}}",
+      "console.log('boot snapshot done '+bootName);"
+    ].join('\n');
+    const child = require('child_process').spawn(process.execPath,
+      ['-e', script, DBF, BKD, ROOT, DATA, bootName],
+      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let err = '';
+    child.stderr.on('data', d => { err += d; });
+    child.on('exit', code => {
+      if (code === 0) log('boot snapshot', bootName, 'rows', total0);
+      else log('boot snapshot failed (child ' + code + ')', err.slice(0, 200));
+    });
+    child.on('error', e => log('boot snapshot spawn failed', e.message));
+  } catch (e) { log('boot snapshot failed', e.message); }
+}
 
 try { bootDbCheck(); } catch (e) { log('bootDbCheck failed', e.message); }
-try { bootIntegrityCheck(); } catch (e) { log('bootIntegrityCheck failed', e.message); }
+/* فحص السلامة والنسخة بعد الإقلاع بثواني — السيرفر يرد الأول */
+if (!process.argv.includes('--close-run')) {
+  /* تسخين كاش الحالة للمدير بعد الإقلاع — أول دخول يلاقي الحالة جاهزة مضغوطة */
+  setTimeout(() => {
+    try {
+      const t = Date.now();
+      filteredStateJson({ role: 'admin', perm: { pages: [] } });
+      log('state cache warmed in', Date.now() - t, 'ms');
+    } catch (e) { log('state cache warm failed', e.message); }
+  }, 1500).unref();
+  setTimeout(() => { try { bootSnapshotAsync(); } catch (e) { log('boot snapshot failed', e.message); } }, 3000).unref();
+  setTimeout(() => { try { bootIntegrityCheck(); } catch (e) { log('bootIntegrityCheck failed', e.message); } }, 15000).unref();
+}
 
 /* 0.36.188: علامة إقلاع تُكتب قبل أي حاجة — لو السيرفر مات فورًا بنعرف إنه بدأ أصلًا ولا لأ */
 try {
