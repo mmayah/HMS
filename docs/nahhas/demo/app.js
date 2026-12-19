@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.222';
+const APP_VER='0.36.223';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -248,8 +248,8 @@ window.addEventListener('keydown',e=>{
 let TXBASE=null;
 const txSig=()=>{try{ledger(store());return (NHLEDGER_BAD||[]).map(b=>b.src+'|'+b.why).sort().join('~')}catch(e){return ''}};
 const save=s=>{
- /* 0.36.93: حساب المطور للقراءة بس — مش بيكتب أي بيانات مستشفى */
- try{const _cu=curUser();if(_cu&&_cu.role==='dev')return true}catch(e){}
+ /* 0.36.223: معاينة دور (GAMA) للقراءة بس — أي حفظ بيتمنع برسالة واضحة */
+ try{if(typeof previewRole==='function'&&previewRole()){previewBlockToast();return false}}catch(e){}
  try{
   try{ledger(s)}catch(e){}
   const after=(NHLEDGER_BAD||[]).map(b=>b.src+'|'+b.why).sort().join('~');
@@ -739,7 +739,7 @@ const usersStore=()=>{let x;try{x=JSON.parse(localStorage.getItem(UKEY))}catch(e
      if(!inPreset)u.perm.pages.splice(i,1)}}
   x.mig125=1;try{localStorage.setItem(UKEY,JSON.stringify(x))}catch(e){}}
  return x};
-const saveUsers=x=>localStorage.setItem(UKEY,JSON.stringify(x));
+const saveUsers=x=>{try{if(typeof previewRole==='function'&&previewRole()){previewBlockToast();return}}catch(e){}localStorage.setItem(UKEY,JSON.stringify(x))};
 
 /* ============================================================
    الأساس ١: مكوّن الطباعة A4 الموحد — أي شاشة تطبع من هنا
@@ -932,12 +932,34 @@ function sessExpired(s){if(!s||!s.u)return true;const t=+s.t||0,last=+s.last||t,
 function sessTouch(){try{const s=session();if(!s||sessExpired(s))return;
  const n=Date.now();if(n-(+s.last||+s.t||0)>=60000)localStorage.setItem(SKEY,JSON.stringify({u:s.u,t:+s.t,last:n}))}catch(e){}}
 try{document.addEventListener('pointerdown',sessTouch,true);document.addEventListener('keydown',sessTouch,true)}catch(e){}
-function curUser(){const s=session();
+function realUser(){const s=session();
  if(sessExpired(s)){if(s)clearSession();sessLockSilent();return null}
  const us=usersStore();
  const u=us.users.find(x=>x.u===s.u);
  if(!u||u.disabled){clearSession();sessLockSilent();return null}
  return u}
+/* 0.36.223: معاينة الأدوار لحساب GAMA بس — من غير خروج ولا كلمات سر.
+   الجلسة الحقيقية ما بتتغيرش (السيرفر شايف gama زي ما هو)، والواجهة بس
+   بتتلبس صلاحيات الدور المختار. الحفظ مقفول أثناء المعاينة. */
+function previewRole(){try{const r=sessionStorage.getItem('hms.previewRole')||'';
+  if(!r||!ROLES[r]||r==='dev')return '';
+  const ru=realUser();return (ru&&ru.role==='dev')?r:''}catch(e){return ''}}
+let _pvToastAt=0;
+function previewBlockToast(){const n=Date.now();if(n-_pvToastAt<2500)return;_pvToastAt=n;
+ try{toast('وضع المعاينة للقراءة بس — ارجع لGAMA من الشريط اللي فوق عشان تعدّل')}catch(e){}}
+window.previewStart=r=>{const ru=realUser();
+ if(!ru||ru.role!=='dev'||!ROLES[r]||r==='dev')return toast('المعاينة لحساب GAMA بس');
+ try{sessionStorage.setItem('hms.previewRole',r)}catch(e){}
+ route='today';render();toast('معاينة بدور: '+ROLES[r].label+' — للقراءة بس')};
+window.previewExit=()=>{try{sessionStorage.removeItem('hms.previewRole')}catch(e){}
+ route='devset';render();toast('رجعت لGAMA')};
+function curUser(){const ru=realUser();if(!ru)return null;
+ const pr=(ru.role==='dev')?previewRole():'';
+ if(!pr)return ru;
+ const t=ROLES[pr];let docId=0,empId=0;
+ try{const st=store();docId=+(((st.doctors||[])[0]||{}).id)||0;empId=+(((st.employees||[]).find(e=>!e.deleted)||{}).id)||0}catch(e){}
+ return {u:'preview-'+pr,name:'معاينة: '+t.label,role:pr,docId:docId,empId:empId,disabled:false,
+  perm:{pages:(t.pages||[]).slice(),acts:(t.acts||[]).slice()}}}
 const isAdmin=()=>{const u=curUser();return !!(u&&(u.role==='admin'||u.role==='dev'))};   /* 0.36.100: المطور أعلى صلاحية */
 /* HMS: النسخ الاحتياطي والاسترجاع للمدير فقط — حارس واحد لكل أزراره */
 function bkGuard(){if(isAdmin())return true;
@@ -1030,6 +1052,7 @@ async function verifyPass(pass,acc){try{return (await pbk(pass,acc.salt))===acc.
 
 /* ===== الدخول ===== */
 window.logout=async()=>{if(!(await ask('هترجع لشاشة الدخول.','تسجيل خروج؟','اخرج')))return;
+ try{sessionStorage.removeItem('hms.previewRole')}catch(e){}
  try{localStorage.setItem('hms.quick','0')}catch(e){}
  try{const u=curUser();AUD('login',u?'خروج مستخدم':'خروج',0,(u&&(u.name||u.u))||'');save(store())}catch(e){}
  sessLockSilent();   /* HMS: الخروج بيقفل الخزنة الطبية ويمسح هوية الشات */
@@ -8929,6 +8952,12 @@ function render(){
  try{const hh='#'+encodeURIComponent(route);if(!nhPop&&location.hash!==hh)history.replaceState({nh:route},'',hh)}catch(e){}
  const u=curUser();if(!u)return;
  sessTouch();   /* HMS: نشاط الجلسة */
+ {const _pr=previewRole();let _pb=document.getElementById('previewbar');
+  if(_pr){if(!_pb){_pb=document.createElement('div');_pb.id='previewbar';document.body.appendChild(_pb)}
+   _pb.style.cssText='position:fixed;top:0;inset-inline:0;z-index:9999;background:#B42318;color:#fff;padding:8px 14px;display:flex;gap:12px;align-items:center;justify-content:center;font-weight:700;flex-wrap:wrap';
+   _pb.innerHTML='<span>👁 معاينة بدور: '+esc(ROLES[_pr].label)+' — للقراءة بس، مفيش حفظ</span><button class="add sm" style="background:#fff;color:#B42318" onclick="previewExit()">رجوع لGAMA</button>';
+   document.body.style.paddingTop='44px'}
+  else if(_pb){_pb.remove();document.body.style.paddingTop=''}}
  brandMode(u.role==='dev');
  if(ACT_TMR&&route!=='activity'){try{clearInterval(ACT_TMR)}catch(e){}ACT_TMR=null}
  audLogView();
@@ -18332,6 +18361,9 @@ function VDevSet(){
   +'<div class=gama-sub>كل الإعدادات الحساسة في مكان واحد — للمطور فقط</div></div>';
  h+='<div class=panel style="border-color:#B42318"><b>🔒 إعدادات حساسة — للمطور فقط</b>'
   +'<p class=hint>الإيميل والنسخ على السحابة والسيرفر والتحديث والتشفير ودخول الأجهزة. الصفحة دي مش ظاهرة لمدير المستشفى ولا لأي مستخدم تاني، والسيرفر بيرفض أي قراءة أو حفظ ليها من غير حساب المطور — حتى لو حد ناداها على طول.</p></div>';
+ h+='<div class=panel><b>👁 معاينة الأدوار</b><p class=hint>شوف البرنامج بعين كل وحدة — استقبال، حسابات، تمريض، معمل… — من غير خروج ولا كلمات سر. المعاينة للقراءة بس: أي حفظ بيتمنع، والرجوع لGAMA من الشريط الأحمر اللي هيظهر فوق.</p><div class=fbtns>'
+  +Object.entries(ROLES).filter(([k])=>k!=='dev'&&k!=='user').map(([k,v])=>'<button class="add sm grey" onclick="previewStart(\''+k+'\')">'+esc(v.label)+'</button>').join('')
+  +'</div></div>';
  h+=bkSchedPanel();
  setTimeout(()=>{try{loadBkSched()}catch(e){}},40);
  h+=bkKeyPanel();
