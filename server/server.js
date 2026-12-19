@@ -3335,7 +3335,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
       }
     }
     const mergedOut = [];
-    const _skipKeys = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, _base: 1, _wn: 1, savedAt: 1, _savedAt: 1, lastSavedAt: 1 };
+    const _skipKeys = { rev: 1, updatedAt: 1, updatedBy: 1, updatedByName: 1, updatedByRole: 1, createdBy: 1, createdByName: 1, createdByRole: 1, createdAtSrv: 1, updated_at: 1, _base: 1, _wn: 1, savedAt: 1, _savedAt: 1, lastSavedAt: 1 };
     const _diff = (a, bb) => Object.keys(a || {}).filter(k => !_skipKeys[k] && JSON.stringify(a[k]) !== JSON.stringify(bb ? bb[k] : undefined));
     const _sameSubstance = (a, bb) => !!a && !!bb && !_diff(a, bb).length && !_diff(bb, a).length;
     /* 0.36.219: نفس السجل الجديد من تبويبين بمضمون واحد (فرق وقت حفظ بس) مش تعارض */
@@ -3535,11 +3535,27 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
           const _prevRow = _recJson(coll, r.id);
           _row.rev = (+((_prevRow && _prevRow.rev) || 0)) + 1;
           _revs.push({ coll: String(coll), id: +r.id, rev: _row.rev });
+          /* 0.36.224: ختم المنشئ/المعدّل من السيرفر — العميل ما يقدرش يزوّره.
+             المنشئ بيتثبت أول مرة وبيتحفظ من السجل السابق بعد كده. */
+          const _actor = { u: (a.u && a.u.u) || '', name: (a.u && a.u.name) || '', role: (a.u && a.u.role) || '' };
+          if (!_prevRow) {
+            _row.createdBy = _actor.u; _row.createdByName = _actor.name; _row.createdByRole = _actor.role;
+            _row.createdAtSrv = nowISO();
+          } else {
+            if (_prevRow.createdBy) { _row.createdBy = _prevRow.createdBy; _row.createdByName = _prevRow.createdByName || ''; _row.createdByRole = _prevRow.createdByRole || ''; _row.createdAtSrv = _prevRow.createdAtSrv || ''; }
+            else { delete _row.createdBy; delete _row.createdByName; delete _row.createdByRole; delete _row.createdAtSrv; }
+          }
           _row.updatedAt = nowISO();
-          _row.updatedBy = (a.u && a.u.u) || '';
+          _row.updatedBy = _actor.u; _row.updatedByName = _actor.name; _row.updatedByRole = _actor.role;
           up.run(String(coll), +r.id, JSON.stringify(_row)); n++;
+          if (String(coll) !== 'audit') {
+            try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), _actor.u, 'rec',
+              JSON.stringify({ act: _prevRow ? 'edit' : 'create', coll: String(coll), id: +r.id, no: _row.no || '', name: _actor.name, role: _actor.role })); } catch (_) {}
+          }
         }
-        for (const coll in (b.del || {})) for (const id of b.del[coll]) { dl.run(String(coll), +id); n++; }
+        for (const coll in (b.del || {})) for (const id of b.del[coll]) { dl.run(String(coll), +id); n++;
+          try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), (a.u && a.u.u) || '', 'rec',
+            JSON.stringify({ act: 'delete', coll: String(coll), id: +id, name: (a.u && a.u.name) || '', role: (a.u && a.u.role) || '' })); } catch (_) {} }
         const meta = b.meta || {};
         /* _cfgCounters is GONE: it let any authenticated user overwrite cfg.
            Document counters are server-owned and can never rewind via cfg. */
@@ -3721,7 +3737,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
       if (!incoming.length) return send(res, 400, { ok: false, error: 'قائمة المستخدمين فاضية — الحفظ اترفض عشان الحسابات ما تتمسحش' });
       if (!incoming.some(x => x && x.role === 'admin' && !x.disabled))
         return send(res, 400, { ok: false, error: 'لازم يفضل مدير مستشفى واحد على الأقل مفعّل' });
-      const _ROLES = ['admin','dev','reception','doctor','nurse','pharmacist','lab','radiology','purch','cashier','fin','hr','quality','maint','claims','user','nursing'];
+      const _ROLES = ['admin','dev','reception','doctor','nurse','pharmacist','lab','radiology','purch','cashier','fin','hr','quality','maint','claims','ops','er','accEmp','user','nursing'];
       const _seenU = new Set();
       for (const x of incoming) {
         if (!x || typeof x !== 'object') return send(res, 400, { ok: false, error: 'بيانات مستخدم غير صالحة' });
