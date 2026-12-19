@@ -1725,3 +1725,103 @@ button.add.x:hover{background:#991B1B}
 .ageb.ok{background:#dcfce7;color:#166534}
 .ageb.warn{background:#fef3c7;color:#92400e}
 .ageb.bad{background:#fee2e2;color:#991b1b}
+
+/* HMS — دفعة الموبايل وسهولة الاستخدام */
+/* تركيز لوحة مفاتيح واضح في كل الواجهة */
+:focus-visible{outline:3px solid #1d4ed8!important;outline-offset:2px!important;box-shadow:0 0 0 5px rgba(37,99,235,.22)!important}
+button,a,input,select,textarea,summary,[onclick]{scroll-margin-top:calc(var(--nh-demo-h,0px) + 118px)}
+/* تباين النصوص الصغيرة والمساعدة */
+.hint,.card small,.invrow .m small,.seccard .scd,.qk-hint,.mbal-lbl{color:#475569}
+html[data-dark="1"] .hint,html[data-dark="1"] .card small,html[data-dark="1"] .invrow .m small,
+html[data-dark="1"] .seccard .scd,html[data-dark="1"] .qk-hint{color:#cbd5e1}
+.card .scope{color:#334155;background:#e2e8f0;font-size:11px}
+/* كروت الأقسام: وصف أكبر وأوضح ومن غير قص */
+.seccards{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.seccard{align-items:flex-start;min-height:92px}
+.seccard .sct{min-width:0;flex:1}
+.seccard .scl{line-height:1.35;white-space:normal;overflow:visible;text-overflow:clip}
+.seccard .scd{display:block;font-size:.88rem;line-height:1.55;white-space:normal;overflow:visible;text-overflow:clip}
+.seccard .sci{flex:0 0 46px}
+/* اختصارات الدور */
+.role-tasks{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:12px;margin:0 0 14px}
+.role-tasks-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.role-tasks-h b{color:var(--brand-fg);font-size:1.02rem}
+.role-tasks-h span{color:#475569;font-size:.86rem}
+html[data-dark="1"] .role-tasks-h span{color:#cbd5e1}
+.role-task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px}
+.role-task{display:flex;align-items:center;gap:8px;min-height:48px;padding:9px 11px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);color:var(--text);font:inherit;text-align:right;cursor:pointer}
+.role-task:hover{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 7%,var(--surface))}
+.role-task svg{width:20px;height:20px;flex:0 0 20px;color:var(--brand-fg)}
+.role-task b{font-size:.9rem;line-height:1.3}
+/* شريط عرض المزيد وحالة الفلتر */
+.morebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin:8px 0 16px;box-shadow:var(--shadow)}
+.flt-active{display:inline-flex;align-items:center;min-height:36px;padding:5px 10px;border-radius:999px;background:#dbeafe;color:#1e3a8a;font-weight:800;font-size:.82rem;line-height:1.4}
+html[data-dark="1"] .flt-active{background:#1e3a8a;color:#dbeafe}
+/* فلاتر لاصقة وقابلة للقراءة */
+.filters,.fltbar{align-items:center}
+.filters input,.fltbar input{min-width:0}
+.fltbar{display:flex;gap:8px;flex-wrap:wrap}
+.fltbar input{flex:1 1 220px}
+@media(min-width:769px){
+  .filters.sticky-filters,.fltbar{position:sticky;top:calc(var(--nh-demo-h,0px) + 66px);z-index:24;background:var(--bg);padding:8px 0}
+}
+@media(max-width:768px){
+  /* الهيدر سطر واحد من غير التفاف مزعج */
+  header .brandwrap{flex:1 1 auto!important;min-width:0!important}
+  header .btxt{min-width:0!important;flex:1 1 auto!important}
+  header h1#brand{white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;max-width:100%!important}
+  header .hbtns{flex:0 0 auto!important}
+  /* شريط الشاشات الفرعية: تلميح سحب وScrollbar واضح */
+  .subtabs{scrollbar-width:thin;scrollbar-color:#64748b transparent;scroll-padding-inline:52px}
+  .subtabs::-webkit-scrollbar{height:6px}
+  .subtabs::-webkit-scrollbar-thumb{background:#64748b;border-radius:999px}
+  .subtabs::-webkit-scrollbar-track{background:transparent}
+  .subtabs .st{flex:0 0 auto}
+  .subtabs .st.on{box-shadow:inset 0 0 0 2px currentColor}
+  .subtabs .st-hint{position:sticky;left:0;flex:0 0 auto;align-self:stretch;display:inline-flex;align-items:center;padding:0 8px;color:#334155;background:linear-gradient(to right,var(--surface) 55%,transparent);font-size:.78rem;font-weight:900;pointer-events:none}
+  .subtabs:after{content:none!important}
+  /* بحث وفلاتر لاصقة تحت الهيدر والتابات */
+  .filters.sticky-filters,.fltbar{position:sticky!important;top:calc(var(--nh-demo-h,0px) + 110px);z-index:23;background:var(--bg);padding:8px 0;margin-top:0;box-shadow:0 8px 14px -12px rgba(15,23,42,.45)}
+  .filters input,.fltbar input{flex:1 1 100%!important;min-width:0!important;width:100%!important;font-size:16px}
+  .filters select,.filters button{flex:1 1 42%!important;min-width:0!important}
+  .filters select.inv-month{flex:1 1 52%!important;min-width:150px!important}
+  .fltbar button{flex:0 1 auto}
+  .flt-active{flex:1 1 100%}
+  /* كروت جداول مضغوطة: هوية كاملة ثم تفاصيل في عمودين */
+  table.utbl tbody tr{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;row-gap:2px;padding:9px 11px!important;margin-bottom:8px!important}
+  table.utbl td{display:block!important;min-width:0!important;padding:4px 0!important;line-height:1.4!important;overflow-wrap:anywhere}
+  table.utbl td::before{display:block;margin:0 0 1px;font-size:11px;line-height:1.3;color:#475569}
+  table.utbl td:first-child,table.utbl td.cell-key,table.utbl td.cell-wide,table.utbl td:last-child{grid-column:1/-1}
+  table.utbl td:first-child{font-size:1rem;font-weight:800;padding-bottom:6px!important;margin-bottom:2px!important}
+  table.utbl td.cell-key{font-weight:700}
+  table.utbl td.cell-wide::before{margin-bottom:3px}
+  table.utbl td:last-child{display:flex!important;flex-wrap:wrap;gap:7px;margin-top:4px;padding-top:7px!important}
+  table.utbl td:last-child::before{content:none!important}
+  table.utbl td:last-child button,table.utbl td:last-child a.add{flex:1 1 42%;min-height:44px!important}
+  table.utbl td input,table.utbl td select,table.utbl td textarea{width:100%;min-width:0!important}
+  table.utbl tr.tbl-empty{display:block!important}
+  /* قوائم صفوف مضغوطة */
+  .invrow{align-items:flex-start;gap:8px;padding:9px 10px!important;margin-bottom:7px}
+  .invrow .no{min-width:0;flex:1 1 38%;overflow-wrap:anywhere}
+  .invrow .m{flex:1 1 42%}
+  .invrow .add.sm{min-height:44px!important}
+  /* hubs على 360-500: عمودان لكن وصف مقروء */
+  .seccards{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px}
+  .seccard{min-height:104px;padding:11px!important;gap:8px!important}
+  .seccard .sci{width:36px!important;height:36px!important;flex-basis:36px!important;border-radius:10px!important}
+  .seccard .sci svg{width:20px;height:20px}
+  .seccard .scl{font-size:.94rem!important}
+  .seccard .scd{font-size:.84rem;line-height:1.5}
+  .role-task-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .role-task{min-height:52px;padding:9px}
+  .tick-stop{width:44px;height:44px;min-width:44px;min-height:44px}
+  #nh-demo-bar{gap:6px!important}
+  #nh-demo-bar button,#nh-demo-bar a,#nh-demo-bar select{min-height:44px!important}
+}
+@media(max-width:420px){
+  .seccards{grid-template-columns:1fr!important}
+  .seccard{min-height:76px}
+  .role-task-grid{grid-template-columns:1fr 1fr}
+}
+@media print{.role-tasks,.morebar,.flt-active,.subtabs .st-hint{display:none!important}}
+

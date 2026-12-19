@@ -300,8 +300,8 @@ const FLT={};
 const fltGet=k=>{FLT[k]=FLT[k]||{q:''};return FLT[k]};
 const fltQ=k=>String(fltGet(k).q||'').trim().toLowerCase();
 const fltHit=(k,parts)=>!fltQ(k)||parts.some(p=>String(p==null?'':p).toLowerCase().indexOf(fltQ(k))>=0);
-window.fltSet=(k,v)=>{fltGet(k).q=v;render()};
-window.fltClear=k=>{FLT[k]={q:''};render()};
+window.fltSet=(k,v)=>{fltGet(k).q=v;try{LIST_LIM[k]=30}catch(e){}render()};
+window.fltClear=k=>{FLT[k]={q:''};try{LIST_LIM[k]=30}catch(e){}render()};
 /* 0.200: تأكيد موحّد لأي عملية مالية — المبلغ والجهة والمستخدم */
 const moneyAsk=async(title,rows,okTxt)=>{
  const _u=curUser()||{};
@@ -319,10 +319,17 @@ const ageBadge=d=>{const _d=String(d||'').slice(0,10);if(!_d)return '';
  if(days<=2)return '<span class="ageb warn">منذ '+days+' يوم</span>';
  if(days<=7)return '<span class="ageb warn">منذ '+days+' أيام</span>';
  return '<span class="ageb bad">أكثر من أسبوع</span>'};
-const fltBar=(k,ph)=>'<div class="panel noprint" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
- +'<input value="'+esc(fltGet(k).q)+'" onchange="fltSet(\''+k+'\',this.value)" placeholder="'+esc(ph||'بحث')+'" autocomplete=off style="min-width:240px">'
- +'<button class="add sm grey" onclick="fltSet(\''+k+'\',\'\')">🔍 بحث</button>'
- +(fltQ(k)?'<button class="add sm grey" onclick="fltClear(\''+k+'\')">✕ مسح</button><span class=hint>فلتر مفعّل: '+esc(fltGet(k).q)+'</span>':'')
+/* HMS موبايل: حد عرض أولي موحّد للقوائم الطويلة — الإجماليات تفضل محسوبة على القائمة كاملة */
+const LIST_LIM={};
+const listLim=k=>LIST_LIM[k]||30;
+window.listMore=k=>{LIST_LIM[k]=listLim(k)+30;render()};
+const moreBar=(k,shown,total,label)=>total?'<div class="morebar noprint" role=status><span>المعروض <b>'+num(shown)+'</b> من <b>'+num(total)+'</b> '+esc(label||'')+'</span>'
+ +(shown<total?'<button class="add sm" onclick="listMore(\''+k+'\')">عرض المزيد (+٣٠)</button>':'<span class=hint>دي كل النتائج</span>')+'</div>':'';
+window.fltApply=(btn,k)=>{const i=btn&&btn.parentElement?btn.parentElement.querySelector('input'):null;fltSet(k,i?i.value:'')};
+const fltBar=(k,ph)=>'<div class="panel noprint fltbar">'
+ +'<input value="'+esc(fltGet(k).q)+'" onchange="fltSet(\''+k+'\',this.value)" placeholder="'+esc(ph||'بحث')+'" aria-label="'+esc(ph||'بحث')+'" autocomplete=off>'
+ +'<button class="add sm grey" onclick="fltApply(this,\''+k+'\')">🔍 بحث</button>'
+ +(fltQ(k)?'<button class="add sm grey" onclick="fltClear(\''+k+'\')" aria-label="مسح البحث والفلتر">✕ مسح</button><span class="flt-active">فلتر مفعّل: '+esc(fltGet(k).q)+'</span>':'')
  +'</div>';
 /* 0.36.182: اسم البرنامج والشعار قابلين للتعديل من الإعدادات */
 const bkPrefix=()=>{const n=String(brandOf()).replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,'-').slice(0,40)||'nahhas';return n+'-backup-'};
@@ -3036,18 +3043,19 @@ function VHr(){const s=store(),t=TODAY();
   +'<button class="add qbtn2" onclick="go(\'units\')">🏛 الهيكل</button>'
   +'<button class="add qbtn2" onclick="go(\'empdocs\')">📄 المستندات</button>'
   +'<button class="add qbtn2" onclick="go(\'ins\')">🏦 التأمينات</button></div>';
- h+=fltBar('hr','بحث بالاسم أو الوظيفة أو الكود أو التليفون');
- h+='<div class=sec><h3>حضور اليوم ('+fdate(t)+')</h3>';
- h+=emps.length?'<table class=ptbl><tr><th>الموظف</th><th>الوظيفة</th><th>الحضور</th><th>الانصراف</th><th></th></tr>'
-  +emps.map(x=>{const a=attOf(s,x.id,t);
-   return '<tr><td><b>'+esc(x.name)+'</b></td><td><small>'+esc(x.job||'—')+'</small></td><td>'+esc(a?(a.in||'—'):'—')+'</td><td>'+esc(a?(a.out||'—'):'—')+'</td>'
-   +'<td>'+(canAct('attMark')?(a?'<button class="add sm grey" onclick="attOut('+x.id+')">انصراف</button>':'<button class="add sm" onclick="attIn('+x.id+')">حاضر</button>'):'')+'</td></tr>'}).join('')+'</table>'
+ h+=fltBar('hr','بحث بالاسم أو الوظيفة أو الكود');
+ const _shown=Math.min(listLim('hr'),emps.length);
+ h+='<div class=sec><h3>حضور اليوم ('+fdate(t)+') — المعروض '+_shown+' من '+emps.length+'</h3>';
+ h+=emps.length?'<table class=ptbl><tr><th>الموظف</th><th>الوظيفة</th><th>الحضور</th><th>الانصراف</th><th>إجراءات</th></tr>'
+  +emps.slice(0,_shown).map(x=>{const a=attOf(s,x.id,t);
+   return '<tr><td><b>'+esc(x.name)+'</b></td><td><small>'+esc(x.job||'غير محددة')+'</small></td><td>'+esc(a?(a.in||'حاضر'):'غير مسجل')+'</td><td>'+esc(a?(a.out||'لسه ما انصرفش'):'—')+'</td>'
+   +'<td>'+(canAct('attMark')?(a?'<button class="add sm grey" onclick="attOut('+x.id+')">انصراف</button>':'<button class="add sm" onclick="attIn('+x.id+')">حاضر</button>'):'')+'</td></tr>'}).join('')+'</table>'+moreBar('hr',_shown,emps.length,'موظف')
   :'<p class=hint>لا توجد موظفين — أضف موظف.</p>';
  h+='</div>';
- h+='<div class=sec><h3>كل الموظفين ('+emps.length+')</h3>';
- h+=emps.length?emps.map(x=>'<div class=invrow><span class=no>'+esc(x.name)+'</span><span class=m><b>'+esc(x.job||'')+'</b><br><small>'+esc(x.dept?deptName(s,x.dept):'')+' · مرتب '+num(x.salary)+'</small></span>'
+ h+='<div class=sec><h3>كل الموظفين — المعروض '+_shown+' من '+emps.length+'</h3>';
+ h+=emps.length?emps.slice(0,_shown).map(x=>'<div class=invrow><span class=no>'+esc(x.name)+'</span><span class=m><b>'+esc(x.job||'وظيفة غير محددة')+'</b><br><small>'+esc(x.dept?deptName(s,x.dept):'بدون قسم')+' · مرتب '+num(x.salary)+' ج</small></span>'
    +'<button class="add sm" onclick="go(\'emp-'+x.id+'\')">بيانات</button> '
-   +'<button class="add sm grey" onclick="go(\'empfile-'+x.id+'\')">📁 ملف الموظف</button></div>').join(''):emptyAdd('لا توجد موظفين بعد.','موظف جديد','emp-new','empEdit');
+   +'<button class="add sm grey" onclick="go(\'empfile-'+x.id+'\')">📁 ملف الموظف</button></div>').join('')+moreBar('hr',_shown,emps.length,'موظف'):emptyAdd('لا توجد موظفين بعد.','موظف جديد','emp-new','empEdit');
  h+='</div>';
  return h}
 window.attIn=id=>{const s=store(),t=TODAY();if(attPunches(s,id,t).length)return toast('توجد بصمة مسجلة بالفعل');
@@ -5261,7 +5269,7 @@ window.patCoverSet=(pid,v)=>{const s=store(),p=pat(s,pid);if(!p)return;
  p.cover=Math.max(0,Math.min(100,+v||0));save(s);render()};
 
 /* ===== التوجيه ===== */
-const TABS={docs:'مكتبة المستندات',devset:'GAMA SOLUTIONS',today:'الرئيسية',patients:'المرضى',queue:'العيادات',follow:'المتابعة',inpatient:'الداخلي',board:'لوحة الغرف',nursing:'التمريض',er:'الطوارئ',or:'العمليات',orders:'الطلبات',lab:'المعمل والأشعة',materials:'المشتريات',suppliers:'الموردين',insurance:'الشركات',claims:'المطالبات',hr:'الموظفين',honor:'لوحة الشرف',payroll:'المرتبات',invoices:'الفواتير',stock:'المخزون',stkloc:'أماكن التخزين',itemsimport:'استيراد أصناف',reception:'الاستقبال',pharmacy:'الصيدلية',accounts:'الحسابات',reports:'التقارير',kpi:'مؤشرات التشغيل',activity:'مركز النشاط',incidents:'الحوادث',assets:'الأصول والإهلاك',capital:'رأس المال',maintenance:'الصيانة والأجهزة',quality:'الجودة',calibration:'معايرة الأجهزة',infection:'ترصد العدوى',incubators:'الحضانات',morgue:'المشرحة',ambulance:'الإسعاف',banks:'الخزينة والبنوك',petty:'العهد النثرية',att:'الحضور والانصراف',attimp:'استيراد بصمات',attmobile:'بصمة موبايل',attdev:'جهاز البصمة',attdirect:'البصمة المباشرة',attset:'إعداد الحضور',attunmatched:'بصمات غير مطابقة',shifts:'الورديات',shiftgrid:'توزيع الورديات',shiftswap:'تبديل الورديات',units:'الهيكل التنظيمي',jobdesc:'الوصف الوظيفي',empdocs:'مستندات الموظفين',ins:'التأمينات الاجتماعية',leaves:'الإجازات',ot:'الوقت الإضافي',pen:'الجزاءات والمكافآت',custody:'عهد الموظفين',chat:'الشات',settings:'الإعدادات',mods:'الوحدات الاختيارية',shareholders:'المساهمين والأسهم',boardmtg:'اجتماعات المجلس',einvoice:'الفاتورة الإلكترونية',mkt:'التسويق والافتتاح',ct:'العضويات والعقود',meals:'المطبخ والوجبات'};
+const TABS={docs:'مكتبة المستندات',devset:'GAMA SOLUTIONS',today:'الرئيسية',patients:'المرضى',queue:'العيادات',follow:'المتابعة',inpatient:'الداخلي',board:'لوحة الغرف',nursing:'التمريض',er:'الطوارئ',or:'العمليات',orders:'الطلبات',lab:'المعمل والأشعة',materials:'المشتريات',suppliers:'الموردين (مشتريات وكشوف)',insurance:'الشركات',claims:'المطالبات',hr:'الموظفين',honor:'لوحة الشرف',payroll:'المرتبات',invoices:'الفواتير',stock:'المخزون',stkloc:'أماكن التخزين',itemsimport:'استيراد أصناف',reception:'الاستقبال',pharmacy:'الصيدلية',accounts:'الحسابات',reports:'التقارير',kpi:'مؤشرات التشغيل',activity:'مركز النشاط',incidents:'الحوادث',assets:'الأصول والإهلاك',capital:'رأس المال',maintenance:'الصيانة والأجهزة',quality:'الجودة',calibration:'معايرة الأجهزة',infection:'ترصد العدوى',incubators:'الحضانات',morgue:'المشرحة',ambulance:'الإسعاف',banks:'الخزينة والبنوك',petty:'العهد النثرية',att:'الحضور والانصراف',attimp:'استيراد بصمات',attmobile:'بصمة موبايل',attdev:'جهاز البصمة',attdirect:'البصمة المباشرة',attset:'إعداد الحضور',attunmatched:'بصمات غير مطابقة',shifts:'الورديات',shiftgrid:'توزيع الورديات',shiftswap:'تبديل الورديات',units:'الهيكل التنظيمي',jobdesc:'الوصف الوظيفي',empdocs:'مستندات الموظفين',ins:'التأمينات الاجتماعية',leaves:'الإجازات',ot:'الوقت الإضافي',pen:'الجزاءات والمكافآت',custody:'عهد الموظفين',chat:'الشات',settings:'الإعدادات',mods:'الوحدات الاختيارية',shareholders:'المساهمين والأسهم',boardmtg:'اجتماعات المجلس',einvoice:'الفاتورة الإلكترونية',mkt:'التسويق والافتتاح',ct:'العضويات والعقود',meals:'المطبخ والوجبات'};
 
 /* 0.36.146: مكتبة مستندات المستشفى — ملفات محلية تفتح أوفلاين من السيرفر */
 const DOCS=[
@@ -5314,8 +5322,8 @@ const GROUPS=[
  {k:'medical', t:'المرضى والعيادات', ic:'users', d:'المرضى · العيادات · الداخلي · التمريض · الطوارئ', anchors:['patients','queue'], items:['reception','patients','queue','inpatient','board','nursing','er']},
  {k:'clinical',t:'الخدمات الطبية',  ic:'lab',   d:'العمليات · الطلبات · المعمل والأشعة · الحضانات · المشرحة', anchors:['or','orders'], items:['or','orders','lab','incubators','morgue','meals']},
  {k:'hr',      t:'الموارد البشرية',  ic:'hr',    d:'الهيكل · الموظفين · الحضور · الإجازات · الإضافي · الجزاءات · المرتبات', anchors:['hr','att'], items:['units','jobdesc','hr','honor','att','shifts','empdocs','ins','leaves','ot','pen','payroll']},
- {k:'money',   t:'الحسابات والمالية', ic:'cash',  d:'الفواتير · الشركات · المطالبات · الخزينة والبنوك · العهد · الحسابات', anchors:['invoices','accounts'], items:['invoices','einvoice','insurance','claims','banks','petty','custody','accounts','ct','mkt']},
- {k:'store',   t:'المخازن والمشتريات', ic:'box',  d:'المخزون · الصيدلية · المشتريات · الموردين', anchors:['stock','materials'], items:['stock','itemsimport','materials','suppliers','stkloc','pharmacy']},
+ {k:'money',   t:'الحسابات والمالية', ic:'cash',  d:'الفواتير · الشركات · المطالبات · الخزينة والبنوك · دفعات الموردين · الحسابات', anchors:['invoices','accounts'], items:['invoices','einvoice','insurance','claims','banks','petty','custody','accounts','ct','mkt']},
+ {k:'store',   t:'المخازن والمشتريات', ic:'box',  d:'المخزون · الصيدلية · المشتريات · موردو المشتريات وكشوفهم', anchors:['stock','materials'], items:['stock','itemsimport','materials','suppliers','stkloc','pharmacy']},
  {k:'assets',  t:'الأصول والصيانة',  ic:'gear',  d:'الأصول والإهلاك · رأس المال · الصيانة والأجهزة · الإسعاف', anchors:['assets','capital'], items:['assets','capital','shareholders','maintenance','calibration','ambulance']},
  {k:'quality', t:'الجودة',           ic:'shield',d:'مؤشرات · جولات تفتيش · شكاوى', anchors:['quality'], items:['quality','infection']},
  {k:'more',    t:'التقارير والسجلات', ic:'rep',   d:'التقارير · الحوادث · الشات', anchors:['reports'], items:['reports','docs','kpi','activity','incidents','chat','boardmtg']}
@@ -8155,13 +8163,13 @@ window.printAtt=()=>{const s=store(),t=TODAY(),today=(s.att||[]).filter(a=>a.dat
  w.document.close()};
 
 /* 0.36.103: وصف قصير لكل شاشة يظهر في كروت القسم */
-const SCREEN_DESC={patients:'ملفات المرضى والبحث والتحميل',queue:'قائمة الانتظار العيادات والمواعيد',inpatient:'التنويم والأسرّة والإخلاء',board:'خريطة الغرف وحالتها',nursing:'التمريض والعلامات الحيوية',er:'استقبال الطوارئ',or:'جدول العمليات',orders:'طلبات المعمل والأشعة',lab:'الفحوصات والنتائج',incubators:'الحضانات',morgue:'المشرحة',meals:'المطبخ والوجبات',units:'الهيكل التنظيمي',jobdesc:'أوصاف الوظائف والمهام',hr:'ملفات الموظفين',honor:'لوحة الشرف',att:'الحضور والانصراف',shifts:'الورديات',empdocs:'مستندات الموظفين',ins:'التأمينات الاجتماعية',leaves:'الإجازات',ot:'الوقت الإضافي',pen:'الجزاءات والمكافآت',payroll:'كشف المرتبات',invoices:'الفواتير والتحصيل',insurance:'الشركات والتأمين',claims:'المطالبات',banks:'الخزينة والبنوك',petty:'العهد النثرية',custody:'عهد الموظفين',accounts:'شجرة الحسابات والدفتر',ct:'العضويات والعقود',mkt:'التسويق والافتتاح',stock:'المخزون والأصناف',stkloc:'أماكن التخزين',itemsimport:'استيراد أصناف من Excel',reception:'شاشة الاستقبال والمواعيد',pharmacy:'الصيدلية والروشتات',materials:'المشتريات وأوامر الشراء',assets:'الأصول والإهلاك',capital:'رأس المال',maintenance:'الصيانة والأجهزة',calibration:'معايرة الأجهزة',ambulance:'الإسعاف',quality:'مؤشرات الجودة والملاحظات',infection:'ترصد العدوى',reports:'التقارير',kpi:'مؤشرات التشغيل',settings:'إعدادات البرنامج',devset:'GAMA SOLUTIONS',mods:'فتح وقفل الوحدات الاختيارية',shareholders:'سجل المساهمين والأسهم وتوزيع الأرباح',boardmtg:'اجتماعات مجلس الإدارة ومتابعة القرارات',einvoice:'الفواتير الضريبية الإلكترونية والـQR',follow:'متابعة المرضى',activity:'مركز النشاط',incidents:'سجل الحوادث',chat:'الشات الداخلي',docs:'مكتبة المستندات',suppliers:'الموردين وكشوفهم',stkloc:'أماكن التخزين',mkt:'التسويق والافتتاح',today:'الرئيسية والملخص اليومي'};
+const SCREEN_DESC={patients:'ملفات المرضى والبحث والتحميل',queue:'قائمة الانتظار العيادات والمواعيد',inpatient:'التنويم والأسرّة والإخلاء',board:'خريطة الغرف وحالتها',nursing:'التمريض والعلامات الحيوية',er:'استقبال الطوارئ',or:'جدول العمليات',orders:'طلبات المعمل والأشعة',lab:'الفحوصات والنتائج',incubators:'الحضانات',morgue:'المشرحة',meals:'المطبخ والوجبات',units:'الهيكل التنظيمي',jobdesc:'أوصاف الوظائف والمهام',hr:'ملفات الموظفين',honor:'لوحة الشرف',att:'الحضور والانصراف',shifts:'الورديات',empdocs:'مستندات الموظفين',ins:'التأمينات الاجتماعية',leaves:'الإجازات',ot:'الوقت الإضافي',pen:'الجزاءات والمكافآت',payroll:'كشف المرتبات',invoices:'الفواتير والتحصيل',insurance:'الشركات والتأمين',claims:'المطالبات',banks:'الخزينة والبنوك',petty:'العهد النثرية',custody:'عهد الموظفين',accounts:'شجرة الحسابات والدفتر',ct:'العضويات والعقود',mkt:'التسويق والافتتاح',stock:'المخزون والأصناف',stkloc:'أماكن التخزين',itemsimport:'استيراد أصناف من Excel',reception:'شاشة الاستقبال والمواعيد',pharmacy:'الصيدلية والروشتات',materials:'المشتريات وأوامر الشراء',assets:'الأصول والإهلاك',capital:'رأس المال',maintenance:'الصيانة والأجهزة',calibration:'معايرة الأجهزة',ambulance:'الإسعاف',quality:'مؤشرات الجودة والملاحظات',infection:'ترصد العدوى',reports:'التقارير',kpi:'مؤشرات التشغيل',settings:'إعدادات البرنامج',devset:'GAMA SOLUTIONS',mods:'فتح وقفل الوحدات الاختيارية',shareholders:'سجل المساهمين والأسهم وتوزيع الأرباح',boardmtg:'اجتماعات مجلس الإدارة ومتابعة القرارات',einvoice:'الفواتير الضريبية الإلكترونية والـQR',follow:'متابعة المرضى',activity:'مركز النشاط',incidents:'سجل الحوادث',chat:'الشات الداخلي',docs:'مكتبة المستندات',suppliers:'موردو المشتريات: كشوف ودفعات وأرصدة',stkloc:'أماكن التخزين',mkt:'التسويق والافتتاح',today:'الرئيسية والملخص اليومي'};
 function emptyBox(icon,title,hint){return '<div class=empty><div class=eic>'+icon+'</div><b>'+esc(title)+'</b>'+(hint?'<small>'+esc(hint)+'</small>':'')+'</div>'}
 function VGroup(k){
  const g=GROUPS.find(x=>x.k===k); if(!g)return '<div class=panel><p class=hint>القسم غير موجود.</p></div>';
  const items=g.items.filter(x=>canPage(x));
  let h='<div class=setbar><button class="add sm grey" onclick="go(\'today\')">‹ الرئيسية</button><span class=setcrumb>'+esc(g.t)+'</span></div>';
- h+='<div class=seccards>'+items.map(x=>'<button class=seccard onclick="go(\''+x+'\')"><span class=sci>'+icOf(x)+'</span>'
+ h+='<div class=seccards>'+items.map(x=>'<button class=seccard onclick="go(\''+x+'\')" aria-label="'+esc((TABS[x]||x)+(SCREEN_DESC[x]?' — '+SCREEN_DESC[x]:''))+'"><span class=sci aria-hidden=true>'+icOf(x)+'</span>'
   +'<span class=sct><span class=scl>'+esc(TABS[x]||x)+'</span>'+(SCREEN_DESC[x]?'<span class=scd>'+esc(SCREEN_DESC[x])+'</span>':'')+'</span></button>').join('')+'</div>';
  if(!items.length)h+=emptyBox('🔒','لا يوجد شاشات متاحة لك في القسم ده','كلم مدير المستشفى لو محتاج صلاحية.');
  else h+='<div class=panel style="margin-top:16px"><b>'+esc(g.t)+'</b><p class=hint style="margin:6px 0 0">'+esc(g.d||'')+' — الشاشات اللي فوق بتفتح حسب صلاحيتك. أي شاشة ناقصة عندك، مدير المستشفى هو اللي يفتحها.</p></div>';
@@ -8174,9 +8182,9 @@ function subTabsHTML(){
  if(!g)return '';
  const items=g.items.filter(x=>canPage(x));
  if(items.length<1)return '';
- return '<div class=subtabs><span class=st-lbl>'+esc(g.t)+'</span>'
-  +items.map(x=>'<button class="st'+(x===pg?' on':'')+'" onclick="go(\''+x+'\')">'+esc(TABS[x]||x)+'</button>').join('')
-  +'</div>'}
+ return '<div class=subtabs role=navigation aria-label="شاشات '+esc(g.t)+'"><span class=st-lbl>'+esc(g.t)+'</span>'
+  +items.map(x=>'<button class="st'+(x===pg?' on':'')+'"'+(x===pg?' aria-current=page':'')+' onclick="go(\''+x+'\')">'+esc(TABS[x]||x)+'</button>').join('')
+  +'<span class=st-hint aria-hidden=true>اسحب ›</span></div>'}
 window.qkOpen=()=>{
  let el=document.getElementById('qk');
  if(!el){el=document.createElement('div');el.id='qk';document.body.appendChild(el)}
@@ -8377,13 +8385,15 @@ function render(){
   +groupsOn().map(x=>'<button class="'+((x.g===_grp||(!_isG&&x.items.indexOf(_pg)>=0))?'on':'')+'" onclick="go(\'g-'+x.g.k+'\')">'+esc(x.g.t)+'</button>').join('')
   +(canPage('settings')?'<button class="'+(_pg==='settings'?'on':'')+'" onclick="go(\'settings\')">الإعدادات</button>':'');}
  try{let st=document.getElementById('subtabs');if(!st){st=document.createElement('div');st.id='subtabs';const _hd=document.querySelector('header');if(_hd&&_hd.parentNode)_hd.parentNode.insertBefore(st,_hd.nextSibling);else document.body.appendChild(st)}
-  st.innerHTML=subTabsHTML()}catch(e){}
+  st.innerHTML=subTabsHTML();
+  const _stOn=st.querySelector('.st.on');
+  if(_stOn&&_stOn.scrollIntoView)try{_stOn.scrollIntoView({block:'nearest',inline:'center',behavior:'auto'})}catch(e){_stOn.scrollIntoView()}}catch(e){}
  /* 0.12.0: دراور + شريط سفلي للموبايل */
  const _mn=document.querySelector('.mnu');if(_mn)_mn.innerHTML=ICO.menu;
  const _dr=document.getElementById('drawer');
  if(_dr){const _rl=(u.role==='dev'?GAMA_NAME:(u.role==='admin'?'مدير النظام':((ROLES[u.role]&&ROLES[u.role].label)||u.role||'')));
   _dr.innerHTML='<div class=dr-top><img src="'+(u.role==='dev'?'img/gama-icon.svg':esc(logoOf(store())))+'" alt="" class=dr-logo><div class=dr-id><b>'+(u.role==='dev'?GAMA_NAME:'مستشفى النحاس التخصصي')+'</b><div class=dr-sub>'+esc(u.role==='dev'?'إعدادات النظام':_rl)+' · v'+APP_VER+'</div></div>'
-  +'<button class="dr-x" onclick="drClose()">'+ICO.close+'</button></div>'
+  +'<button class="dr-x" onclick="drClose()" aria-label="إغلاق القائمة">'+ICO.close+'</button></div>'
   +'<div class=dr-me>'+esc(u.name||u.u)+'</div>'
   +'<div class=dr-list>'+(canPage('devset')?'<button class="dr-item '+(pageOf(route)==='devset'?'on':'')+'" onclick="drGo(\'devset\')"><span>GAMA SOLUTIONS</span></button>':'')+(canPage('today')?'<button class="dr-item '+(pageOf(route)==='today'?'on':'')+'" onclick="drGo(\'today\')">'+ICO.home+'<span>الرئيسية</span></button>':'')
   +groupsOn().map(x=>'<button class="dr-item '+(x.items.indexOf(pageOf(route))>=0?'on':'')+'" onclick="drGo(\'g-'+x.g.k+'\')">'+ICO[x.g.ic]+'<span>'+esc(x.g.t)+'</span></button>'
@@ -8400,7 +8410,7 @@ function render(){
  _bn.innerHTML=items.map(([k,l])=>{
    const on=(k==='more')?(_bt.indexOf(_bpg)<0):(_bpg===k);
    const act=k==='more'?'drOpen()':('go(\''+k+'\')');
-   return '<button class="'+(on?'on':'')+'" onclick="'+act+'">'+icOf(k)+'<span>'+l+'</span></button>'}).join('')}
+   return '<button class="'+(on?'on':'')+'"'+(on?' aria-current=page':'')+' aria-label="'+esc(l)+'" onclick="'+act+'"><span aria-hidden=true>'+icOf(k)+'</span><span>'+l+'</span></button>'}).join('')}
  const onb=nav.querySelector('button.on');if(onb&&nav.scrollWidth>nav.clientWidth+4){
   try{const nr=nav.getBoundingClientRect(),br=onb.getBoundingClientRect();
    if(br.left<nr.left||br.right>nr.right){const d=(br.left-nr.left)-(nr.width-br.width)/2;const mx=Math.max(0,nav.scrollWidth-nav.clientWidth);nav.scrollLeft=Math.max(-mx,Math.min(0,(nav.scrollLeft||0)+d))}
@@ -8842,14 +8852,14 @@ function VToday(){const s=store(),t=TODAY(),u=curUser();
  let cards='<div class=card><small>مرضى اليوم</small>'+scTag('اليوم')+'<b>'+todays.length+'</b></div>'
   +'<div class=card><small>في الانتظار</small>'+scTag('مفتوح حاليًا')+'<b>'+waiting.length+'</b></div>';
  if(canMoney){
-  cards+='<div class=card><small>فواتير اليوم</small>'+scTag('اليوم')+'<b>'+num(sales)+'</b><small class=hint>'+invToday.length+' فاتورة</small></div>'
-   +'<div class=card><small>تحصيل صافي اليوم</small>'+scTag('اليوم')+'<b>'+num(coll)+'</b><small class=hint>بعد الرد النقدي</small></div>'
-   +'<div class=card><small>مصاريف نقدية اليوم</small>'+scTag('اليوم')+'<b class="'+(exp?'over':'')+'">'+num(exp)+'</b>'
-    +(expCredit?'<small class=hint>+ مشتريات آجلة '+num(expCredit)+'</small>':'')+'</div>'
-   +'<div class=card><small>صافي الدرج</small>'+scTag('اليوم')+'<b>'+num(coll-exp)+'</b></div>'
-   +'<div class=card><small>مستحق على المرضى</small>'+scTag('الإجمالي')+'<b>'+num(dues)+'</b></div>'
-   +'<div class=card><small>غير مفوتر (خدمات على الحساب)</small><b>'+num(unbilledOf(s))+'</b><small class=hint>لسه ما اتعملهاش فاتورة</small></div>'
-   +'<div class=card><small>مستحق على الشركات/التأمين</small>'+scTag('الإجمالي')+'<b>'+num(credit)+'</b></div>';
+  cards+='<div class=card><small>فواتير اليوم</small>'+scTag('اليوم')+'<b>'+num(sales)+' <small>ج</small></b><small class=hint>'+invToday.length+' فاتورة</small></div>'
+   +'<div class=card><small>تحصيل صافي اليوم</small>'+scTag('اليوم')+'<b>'+num(coll)+' <small>ج</small></b><small class=hint>بعد الرد النقدي</small></div>'
+   +'<div class=card><small>مصاريف نقدية اليوم</small>'+scTag('اليوم')+'<b class="'+(exp?'over':'')+'">'+num(exp)+' <small>ج</small></b>'
+    +(expCredit?'<small class=hint>+ مشتريات آجلة '+num(expCredit)+' ج</small>':'')+'</div>'
+   +'<div class=card><small>صافي الدرج</small>'+scTag('اليوم')+'<b>'+num(coll-exp)+' <small>ج</small></b></div>'
+   +'<div class=card><small>مستحق على المرضى</small>'+scTag('الإجمالي')+'<b>'+num(dues)+' <small>ج</small></b></div>'
+   +'<div class=card><small>غير مفوتر (خدمات على الحساب)</small><b>'+num(unbilledOf(s))+' <small>ج</small></b><small class=hint>لسه ما اتعملهاش فاتورة</small></div>'
+   +'<div class=card><small>مستحق على الشركات/التأمين</small>'+scTag('الإجمالي')+'<b>'+num(credit)+' <small>ج</small></b></div>';
  } else {
   if(canPage('nursing')){
    const _dueOrders=(s.orders||[]).filter(o=>String(o.date||'')===t&&(o.status||'pending')==='pending').length;
@@ -8899,7 +8909,7 @@ let patQ='',patGov='',patMarkaz='',patSubsOnly=0;
 /* 0.36.140: تبويب «العضويات» جوه صفحة المرضى */
 let patCtFilter='all';
 window.patTabGo=v=>{window.__patTab=v;render()};
-window.patCtF=v=>{patCtFilter=v;render()};
+window.patCtF=v=>{patCtFilter=v;LIST_LIM.memberships=30;render()};
 function VPatMemberships(s){
  const all=(s.subs||[]).filter(x=>!x.deleted);
  const st=m=>ctStatus(m);
@@ -8931,17 +8941,17 @@ function VPatMemberships(s){
    .map(([k,t])=>'<button class="'+(patCtFilter===k?'on':'')+'" onclick="patCtF(\''+k+'\')">'+t+'</button>').join('')+'</div>';
  if(!list.length)return h+'<div class=panel><p class=hint>لا توجد عضويات مطابقة للفلتر.</p></div>';
  h+='<table class=ptbl><tr><th>الاسم</th><th>رقم العضوية</th><th>النوع</th><th>الحالة</th><th>ينتهي</th><th>المتبقي</th><th>إجراءات</th></tr>'
-  +list.slice(0,300).map(m=>{const p=m.patient?pat(s,m.patient):null;const d=ctDue(s,m),stx=ctStateTxt(s,m);
+  +list.slice(0,listLim('memberships')).map(m=>{const p=m.patient?pat(s,m.patient):null;const d=ctDue(s,m),stx=ctStateTxt(s,m);
    return '<tr><td><b>'+esc(m.name)+'</b>'+(p?'<br><small class=hint>ملف '+esc(p.no||'')+'</small>':'')+'</td>'
     +'<td dir=ltr>'+esc(m.cardNo||'—')+'</td><td>'+esc(ctTypeName(s,m.type)||'—')+'</td>'
     +'<td class="'+stx.cls+'">'+esc(stx.t)+(stx.hint?' <span class=hint title="'+esc(stx.hint)+'" style="cursor:help">ⓘ</span>':'')+'</td><td dir=ltr>'+esc(m.end||'—')+'</td>'
-    +'<td>'+(d.due>0.01?'<b class=over>'+num(d.due)+'</b>':'—')+'</td>'
+    +'<td>'+(d.due>0.01?'<b class=over>متبقي '+num(d.due)+' ج</b>':'لا يوجد متبقي')+'</td>'
     +'<td>'+(p?'<button class="add sm" onclick="go(\'patient-'+p.id+'\')">ملف العضو</button> ':'')
     +(canAct('expense')?(st(m)==='pending'?'<button class="add sm" onclick="ctPayFor('+m.id+')">سداد المتبقي</button> '
       :(st(m)==='active'?'<button class="add sm grey" onclick="ctRenew('+m.id+')">تجديد</button> '
       :'<button class="add sm grey" onclick="ctRenew('+m.id+')">تجديد</button> ')):'')
     +'<button class="add sm grey" onclick="ctContract('+m.id+')">عقد</button> '
-    +'<button class="add sm grey" onclick="ctCard('+m.id+')">كارنيه</button></td></tr>'}).join('')+'</table>';
+    +'<button class="add sm grey" onclick="ctCard('+m.id+')">كارنيه</button></td></tr>'}).join('')+'</table>'+moreBar('memberships',Math.min(listLim('memberships'),list.length),list.length,'عضوية');
  return h}
 /* اختيار مريض موجود أو تسجيل جديد ثم العضوية */
 window.ctNewPick=async()=>{if(!canAct('expense'))return noPerm('expense');
@@ -9000,27 +9010,30 @@ function VPatients(){const s=store();
     +(_ctD?'<span class="cs due"><b>'+_ctD+'</b> عليها متبقي</span>':'')
     +(_ctE?'<span class="cs over"><b>'+_ctE+'</b> منتهية</span>':'')+'</div>':'')
   +'<div class=mtop>'+(canAct('patientEdit')?'<button class=add onclick="go(\'patient-new\')">➕ مريض جديد</button>':'')+'</div>';
- h+='<div class=filters><input placeholder="🔍 بحث بالاسم أو التليفون أو رقم الملف أو رقم العضوية" value="'+esc(patQ)+'" oninput="patSearch(this.value)">'
-  +'<button class="add sm '+(patSubsOnly?'on2':'grey')+'" onclick="patToggleSubs()" title="'+(patSubsOnly?'مفعّل — بيعرض المشتركين بس':'مقفول — بيعرض كل المرضى')+'">🎫 '
+ const _patFlt=[patQ?'بحث: '+patQ:'',patGov?'المحافظة: '+patGov:'',patMarkaz?'المركز: '+patMarkaz:'',patSubsOnly?'المشتركين فقط':''].filter(Boolean);
+ h+='<div class="filters sticky-filters"><input placeholder="بحث بالاسم أو التليفون أو الملف" aria-label="بحث بالاسم أو التليفون أو رقم الملف أو رقم العضوية" value="'+esc(patQ)+'" oninput="patSearch(this.value)">'
+  +'<button class="add sm '+(patSubsOnly?'on2':'grey')+'" onclick="patToggleSubs()" aria-pressed="'+(!!patSubsOnly)+'" title="'+(patSubsOnly?'مفعّل — بيعرض المشتركين بس':'مقفول — بيعرض كل المرضى')+'">🎫 '
   +(patSubsOnly?'المشتركين فقط ✓':'المشتركين فقط')+'</button>'
-  +'<select onchange="patSetGov(this.value)"><option value="">كل المحافظات</option>'+s.govs.map(g=>'<option value="'+esc(g.name)+'" '+(patGov===g.name?'selected':'')+'>'+esc(g.name)+'</option>').join('')+'</select>'
-  +(patGov?'<select onchange="patSetMarkaz(this.value)"><option value="">كل المراكز</option>'+centers.map(c=>'<option value="'+esc(c)+'" '+(patMarkaz===c?'selected':'')+'>'+esc(c)+'</option>').join('')+'</select>':'')+'</div>';
+  +'<select aria-label="فلتر المحافظة" onchange="patSetGov(this.value)"><option value="">كل المحافظات</option>'+s.govs.map(g=>'<option value="'+esc(g.name)+'" '+(patGov===g.name?'selected':'')+'>'+esc(g.name)+'</option>').join('')+'</select>'
+  +(patGov?'<select aria-label="فلتر المركز" onchange="patSetMarkaz(this.value)"><option value="">كل المراكز</option>'+centers.map(c=>'<option value="'+esc(c)+'" '+(patMarkaz===c?'selected':'')+'>'+esc(c)+'</option>').join('')+'</select>':'')
+  +(_patFlt.length?'<button class="add sm grey" onclick="patClearFilters()" aria-label="مسح بحث وفلاتر المرضى">✕ مسح</button><span class=flt-active>فلاتر مفعّلة ('+_patFlt.length+'): '+esc(_patFlt.join(' · '))+'</span>':'')+'</div>';
  if(!list.length)h+=s.patients.length?emptyBox('🔍','لا يوجد نتايج للبحث ده','جرّب اسم أو رقم تليفون تاني، أو اضغط «عرض كل المرضى».'):emptyBox('👥','لا يوجد مرضى مسجلين','اضغط «مريض جديد» لإضافة أول مريض.');
  else h+='<table class=ptbl><tr><th>رقم الملف</th><th>الاسم</th><th>التليفون</th><th>السن</th><th>المنطقة</th><th>عليه</th><th class=noprint>إجراءات</th></tr>'
-  +list.slice(0,120).map(p=>{const bal=patTotalDue(s,p.id);
+  +list.slice(0,listLim('patients')).map(p=>{const bal=patTotalDue(s,p.id);
    const _m=_subOf(p.id),_st=_m?ctStateTxt(s,_m):null;
    return '<tr><td>'+esc(p.no)+'</td><td><b>'+esc(p.name)+'</b>'+(p.sex==='أنثى'?' <small class=hint>أنثى</small>':'')
    +(_m?' <span class="'+( _st.cls)+'" style="font-size:11px">🎫 '+esc(_st.t)+' · '+esc(_m.no||'')+'</span>':'')+'</td>'
    +'<td dir=ltr>'+esc(demoPhone(p)||'')+'</td><td>'+(age(p.birth)||'')+'</td><td><small>'+esc(locTxt(p))+'</small></td>'
-   +'<td'+(bal>0?' class=over':'')+'>'+(bal?num(bal):'—')+'</td>'
+   +'<td'+(bal>0?' class=over':'')+'>'+(bal?'عليه '+num(bal)+' ج':'لا يوجد متبقي')+'</td>'
    +'<td class=noprint><button class="add sm" onclick="go(\'patient-'+p.id+'\')">الملف</button></td></tr>'}).join('')+'</table>'
-  +(list.length>120?'<p class=hint>بيظهر أول 120 مريض من '+list.length+' — استخدم البحث أو الفلاتر للوصول لأي مريض.</p>':'');
+  +moreBar('patients',Math.min(listLim('patients'),list.length),list.length,'مريض');
  return h}
-window.patToggleSubs=()=>{patSubsOnly=patSubsOnly?0:1;render()};
-window.patSearch=v=>{patQ=v;const s=store();render();
+window.patToggleSubs=()=>{patSubsOnly=patSubsOnly?0:1;LIST_LIM.patients=30;render()};
+window.patSearch=v=>{patQ=v;LIST_LIM.patients=30;render();
  const i=document.querySelector('.filters input');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}};
-window.patSetGov=v=>{patGov=v;patMarkaz='';render()};
-window.patSetMarkaz=v=>{patMarkaz=v;render()};
+window.patSetGov=v=>{patGov=v;patMarkaz='';LIST_LIM.patients=30;render()};
+window.patSetMarkaz=v=>{patMarkaz=v;LIST_LIM.patients=30;render()};
+window.patClearFilters=()=>{patQ='';patGov='';patMarkaz='';patSubsOnly=0;LIST_LIM.patients=30;render()};
 
 /* مريض جديد / ملف المريض */
 let pDraft=null;
@@ -10138,27 +10151,31 @@ function VInvoices(){const s=store();
  if(invSt==='paid')list=list.filter(v=>invDue(s,v)<=0);
  const tot=list.reduce((t,v)=>t+invTotal(v),0),due=list.reduce((t,v)=>t+invDue(s,v),0);
  let h='<div class=mtop><h3>🧾 الفواتير</h3>'+(canAct('invNew')?'<button class=add onclick="invDraft=null;invPid=null;go(\'inv-new\')">➕ فاتورة جديدة</button>':'')+'</div>';
- h+='<div class=filters><input placeholder="🔍 رقم الفاتورة أو اسم المريض أو رقم العضوية" value="'+esc(invQ)+'" oninput="invSearch(this.value)">'
-  +'<select onchange="invSetMonth(this.value)">'+monthOpts(s,invMonth)+'</select>'
-  +'<select onchange="invSetSt(this.value)"><option value="">الكل</option><option value="due" '+(invSt==='due'?'selected':'')+'>عليها باقي</option><option value="paid" '+(invSt==='paid'?'selected':'')+'>مدفوعة</option></select></div>';
+ const _invFlt=[invQ?'بحث: '+invQ:'',invMonth?'الشهر: '+mname(invMonth):'',invSt==='due'?'عليها باقي':(invSt==='paid'?'مدفوعة':'')].filter(Boolean);
+ h+='<div class="filters sticky-filters"><input placeholder="رقم الفاتورة أو اسم المريض" aria-label="بحث برقم الفاتورة أو اسم المريض أو رقم العضوية" value="'+esc(invQ)+'" oninput="invSearch(this.value)">'
+  +'<select class=inv-month aria-label="شهر الفواتير" onchange="invSetMonth(this.value)">'+monthOpts(s,invMonth)+'</select>'
+  +'<select aria-label="حالة سداد الفاتورة" onchange="invSetSt(this.value)"><option value="">كل الحالات</option><option value="due" '+(invSt==='due'?'selected':'')+'>عليها باقي</option><option value="paid" '+(invSt==='paid'?'selected':'')+'>مدفوعة</option></select>'
+  +(_invFlt.length?'<button class="add sm grey" onclick="invClearFilters()" aria-label="مسح بحث وفلاتر الفواتير">✕ مسح</button><span class=flt-active>فلاتر مفعّلة ('+_invFlt.length+'): '+esc(_invFlt.join(' · '))+'</span>':'')+'</div>';
  h+='<div class=cards><div class=card><small>عدد الفواتير</small><b>'+list.length+'</b></div>'
-  +'<div class=card><small>الإجمالي</small><b>'+num(tot)+'</b></div>'
-  +'<div class=card><small>الباقي على المرضى</small><b class="'+(due?'over':'')+'">'+num(due)+'</b></div></div>';
+  +'<div class=card><small>الإجمالي</small><b>'+num(tot)+' <small>ج</small></b></div>'
+  +'<div class=card><small>الباقي على المرضى</small><b class="'+(due?'over':'')+'">'+num(due)+' <small>ج</small></b></div></div>';
  if(!list.length)h+=emptyBox('🧾','لا يوجد فواتير في الفترة دي','جرّب توسّع الفترة، أو اعمل فاتورة جديدة من شاشة الفواتير.');
  else {
   h+='<p class=hint>معادلة كل فاتورة: الإجمالي = مدفوع المريض + حصة التأمين/الجهة + تسويات/مرتجع + المتبقي (كلها بالجنيه).</p>'
   +'<table class=ptbl><tr><th>رقم</th><th>التاريخ</th><th>المريض</th><th>الإجمالي (ج)</th><th>حصة التأمين (ج)</th><th>مدفوع المريض (ج)</th><th>تسويات (ج)</th><th>المتبقي (ج)</th><th></th></tr>'
-  +list.slice(0,300).map(v=>{const p=pat(s,v.patient),x=invParts(s,v);
+  +list.slice(0,listLim('invoices')).map(v=>{const p=pat(s,v.patient),x=invParts(s,v);
    return '<tr title="'+esc(invEqTxt(s,v))+'"><td>'+esc(v.no)+'</td><td>'+fdate(v.date)+'</td><td><b>'+esc(p?p.name:'—')+'</b></td>'
    +'<td>'+num(x.total)+'</td><td>'+num(x.comp)+'</td><td>'+num(x.paid)+'</td><td>'+num(x.credits)+'</td>'
    +'<td'+(x.due>0.009?' class=over':'')+'>'+num(x.remaining)+(x.overpaid>0?' <small class=hint>(زيادة '+num(x.overpaid)+')</small>':'')+'</td>'
-   +'<td><button class="add sm" onclick="go(\'inv-'+v.id+'\')">عرض</button></td></tr>'}).join('')+'</table>'}
+   +'<td><button class="add sm" onclick="go(\'inv-'+v.id+'\')">عرض</button></td></tr>'}).join('')+'</table>'
+  +moreBar('invoices',Math.min(listLim('invoices'),list.length),list.length,'فاتورة')}
  return h}
 function monthOpts(s,cur){const set=new Set(s.invoices.map(v=>mkey(v.date)).filter(Boolean));set.add(TODAY().slice(0,7));
  return [...set].sort().reverse().map(m=>'<option value="'+m+'" '+(m===cur?'selected':'')+'>'+mname(m)+'</option>').join('')+'<option value="" '+(cur===''?'selected':'')+'>كل الشهور</option>'}
-window.invSearch=v=>{invQ=v;render();const i=document.querySelector('.filters input');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}};
-window.invSetMonth=v=>{invMonth=v;render()};
-window.invSetSt=v=>{invSt=v;render()};
+window.invSearch=v=>{invQ=v;LIST_LIM.invoices=30;render();const i=document.querySelector('.filters input');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}};
+window.invSetMonth=v=>{invMonth=v;LIST_LIM.invoices=30;render()};
+window.invSetSt=v=>{invSt=v;LIST_LIM.invoices=30;render()};
+window.invClearFilters=()=>{invQ='';invMonth='';invSt='';LIST_LIM.invoices=30;render()};
 
 /* فاتورة جديدة */
 function newLine(sv){return {name:'',price:0,qty:1}}
@@ -16510,14 +16527,38 @@ const ICO={
  unlock:SV('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>'),
  star:SV('<path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5L12 16.6 7.1 19.2l.9-5.5-4-3.9 5.6-.8z"/>')
 };
-const ICO_OF={today:'home',chat:'chat',patients:'users',queue:'queue',inpatient:'bed',nursing:'bed',er:'er',or:'or',orders:'orders',lab:'lab',rad:'lab',materials:'box',suppliers:'box',insurance:'shield',claims:'claims',hr:'hr',honor:'hr',payroll:'cash',invoices:'inv',stock:'stock',stkloc:'stock',pharmacy:'pill',accounts:'acc',reports:'rep',kpi:'rep',activity:'rep',incidents:'inc',settings:'gear',units:'tree',empdocs:'doc',ins:'heart',leaves:'cal',ot:'clock',pen:'gavel',custody:'bag',banks:'bank',petty:'cash',petty:'cash',att:'clock',attimp:'doc',attmobile:'clock',attdev:'gear',attdirect:'clock',attset:'gear',attunmatched:'inc',shifts:'clock',shiftgrid:'clock',shiftswap:'clock',assets:'stock',capital:'gear',maintenance:'gear',quality:'shield',calibration:'gear',infection:'shield',incubators:'bed',morgue:'doc',ambulance:'er'};
+const ICO_OF={today:'home',chat:'chat',patients:'users',queue:'queue',inpatient:'bed',nursing:'bed',er:'er',or:'or',orders:'orders',lab:'lab',rad:'lab',materials:'box',suppliers:'box',insurance:'shield',claims:'claims',hr:'hr',honor:'hr',payroll:'cash',invoices:'inv',stock:'stock',stkloc:'stock',pharmacy:'pill',accounts:'acc',reports:'rep',kpi:'rep',activity:'rep',incidents:'inc',settings:'gear',units:'tree',empdocs:'doc',ins:'heart',leaves:'cal',ot:'clock',pen:'gavel',custody:'bag',banks:'bank',petty:'cash',petty:'cash',att:'clock',attimp:'doc',attmobile:'clock',attdev:'gear',attdirect:'clock',attset:'gear',attunmatched:'inc',shifts:'clock',shiftgrid:'clock',shiftswap:'clock',assets:'stock',capital:'gear',maintenance:'gear',quality:'shield',calibration:'gear',infection:'shield',incubators:'bed',morgue:'doc',ambulance:'er',board:'bed',follow:'clock',honor:'star',jobdesc:'doc',docs:'doc',mods:'gear',shareholders:'users',boardmtg:'users',einvoice:'inv',mkt:'rep',ct:'shield',meals:'heart',reception:'bell',devset:'gear',more:'more'};
 const icOf=k=>ICO[ICO_OF[k]]||ICO.more;
 /* الأقسام على الرئيسية */
+function roleTasks(u){
+ const role=(u&&u.role)||'';
+ const T={
+  admin:[['مريض جديد','patient-new','users','patientEdit'],['العيادات والانتظار','queue','queue'],['الفواتير والتحصيل','invoices','inv'],['الخزينة والبنوك','banks','bank'],['الموظفين والحضور','hr','hr'],['التقارير','reports','rep'],['الإعدادات','settings','gear']],
+  doctor:[['قائمة العيادات','queue','queue'],['مرضاي','patients','users'],['المرضى الداخلي','inpatient','bed'],['العمليات','or','or'],['طلبات المعمل والأشعة','orders','orders'],['الصيدلية','pharmacy','pill'],['الطوارئ','er','er']],
+  nurse:[['العيادات','queue','queue'],['المرضى الداخلي','inpatient','bed'],['بحث مريض','patients','users'],['طلبات المعمل','orders','orders'],['المخزون','stock','stock'],['الطوارئ','er','er'],['الشات','chat','chat']],
+  cashier:[['فاتورة جديدة','inv-new','inv','invNew'],['الفواتير والتحصيل','invoices','inv'],['الخزينة والبنوك','banks','bank'],['الحسابات','accounts','acc'],['العهد النثرية','petty','cash'],['بحث مريض','patients','users'],['التقارير','reports','rep']],
+  fin:[['الفواتير','invoices','inv'],['الحسابات','accounts','acc'],['الخزينة والبنوك','banks','bank'],['التقارير','reports','rep'],['مؤشرات التشغيل','kpi','rep'],['المشتريات','materials','box'],['مركز النشاط','activity','rep']],
+  pharmacist:[['الصيدلية والروشتات','pharmacy','pill'],['المخزون','stock','stock'],['الفواتير','invoices','inv'],['بحث مريض','patients','users'],['الشات','chat','chat']],
+  lab:[['طلبات المعمل','orders','orders'],['المعمل والأشعة','lab','lab'],['بحث مريض','patients','users'],['الشات','chat','chat']],
+  radiology:[['طلبات الأشعة','orders','orders'],['المعمل والأشعة','lab','lab'],['بحث مريض','patients','users'],['الشات','chat','chat']],
+  hr:[['الموظفين والحضور','hr','hr'],['الحضور والانصراف','att','clock'],['المرتبات','payroll','cash'],['الإجازات','leaves','cal'],['الورديات','shifts','clock'],['مستندات الموظفين','empdocs','doc'],['التأمينات','ins','heart']],
+  purch:[['المشتريات','materials','box'],['موردو المشتريات وكشوفهم','suppliers','box'],['المخزون','stock','stock'],['أماكن التخزين','stkloc','stock'],['التقارير','reports','rep']],
+  quality:[['الجودة','quality','shield'],['الحوادث','incidents','inc'],['مكافحة العدوى','infection','shield'],['المعايرة','calibration','gear'],['التقارير','reports','rep']],
+  maint:[['الصيانة والأجهزة','maintenance','gear'],['الأصول والإهلاك','assets','stock'],['المعايرة','calibration','gear'],['المخزون','stock','stock']],
+  claims:[['المطالبات','claims','claims'],['الشركات والتأمين','insurance','shield'],['بحث مريض','patients','users'],['التقارير','reports','rep']],
+  reception:[['مريض جديد','patient-new','users','patientEdit'],['حجز عيادة','queue','queue'],['فاتورة جديدة','inv-new','inv','invNew'],['بحث مريض','patients','users'],['الطوارئ','er','er']]
+ };
+ const items=(T[role]||T.admin).filter(x=>canPage(x[1]==='patient-new'?'patients':(x[1]==='inv-new'?'invoices':x[1]))&&(!x[3]||canAct(x[3]))).slice(0,7);
+ if(!items.length)return '';
+ const roleName=(ROLES[role]&&ROLES[role].label)||'شغلك';
+ return '<section class=role-tasks aria-label="اختصارات '+esc(roleName)+'"><div class=role-tasks-h><b>شغلّك السريع</b><span>'+esc(roleName)+' · أهم المهام دلوقتي</span></div><div class=role-task-grid>'
+  +items.map(x=>'<button class=role-task onclick="go(\''+x[1]+'\')"><span aria-hidden=true>'+(ICO[x[2]]||ICO.more)+'</span><b>'+esc(x[0])+'</b></button>').join('')
+  +'</div></section>'}
 function homeSections(u){
  const gs=groupsOn();
- let h='<div class=seccards>'+gs.map(x=>
-  '<button class=seccard onclick="go(\'g-'+x.g.k+'\')"><span class=sci>'+ICO[x.g.ic]+'</span><span class=scl>'+esc(x.g.t)+'</span><span class=scn>'+x.items.length+'</span></button>').join('')
-  +(canPage('settings')?'<button class=seccard onclick="go(\'settings\')"><span class=sci>'+ICO.gear+'</span><span class=scl>الإعدادات</span></button>':'')+'</div>';
+ let h=roleTasks(u)+'<div class=seccards>'+gs.map(x=>
+  '<button class=seccard onclick="go(\'g-'+x.g.k+'\')" aria-label="'+esc(x.g.t+' — '+x.g.d+' — '+x.items.length+' شاشة')+'"><span class=sci aria-hidden=true>'+ICO[x.g.ic]+'</span><span class=sct><span class=scl>'+esc(x.g.t)+'</span><span class=scd>'+esc(x.g.d)+'</span></span><span class=scn aria-hidden=true>'+x.items.length+'</span></button>').join('')
+  +(canPage('settings')?'<button class=seccard onclick="go(\'settings\')" aria-label="الإعدادات — إعدادات البرنامج"><span class=sci aria-hidden=true>'+ICO.gear+'</span><span class=sct><span class=scl>الإعدادات</span><span class=scd>إعدادات البرنامج والصلاحيات</span></span></button>':'')+'</div>';
  return h}
 
 
@@ -18837,6 +18878,9 @@ function tblPolishOne(t){
    if(!td||td.dataset.pol==='1')continue;
    /* 0.36.141: لابل العمود على كل خلية — بيستخدم في عرض الكارت على الموبايل */
    if(hcells[c]&&!td.hasAttribute('data-l'))td.setAttribute('data-l',(hcells[c].textContent||'').trim());
+   const _hl=String(td.getAttribute('data-l')||'');
+   if(/^(الاسم|المريض|الموظف|الصنف|المورد|الفاتورة|رقم|رقم الملف|الحالة|المتبقي.*|الإجمالي.*)$/.test(_hl))td.classList.add('cell-key');
+   if(td.querySelector&&td.querySelector('button,a.add,input,select,textarea'))td.classList.add('cell-wide');
    td.dataset.pol='1';
    const txt=(td.textContent||'').trim();
    if(!txt)continue;

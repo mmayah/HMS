@@ -99,8 +99,9 @@
       'border-bottom:1px solid #E9C46A;font:600 12px/1.4 Cairo,system-ui,Tahoma,sans-serif;display:flex;' +
       'gap:8px;align-items:center;justify-content:center;padding:6px 10px;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:6px;text-align:center';
     var sp = document.createElement('span');
-    var narrow = (window.innerWidth || 400) < 430;
-    sp.textContent = narrow ? 'نسخة تجريبية' : 'نسخة تجريبية — بيانات وهمية · وقت العرض ١:٣٠ م';
+    var narrow = (window.innerWidth || 400) < 640;
+    sp.textContent = narrow ? 'نسخة تجريبية — بيانات وهمية' : 'نسخة تجريبية — بيانات وهمية · وقت العرض ١:٣٠ م';
+    sp.style.cssText = 'font-weight:800;white-space:nowrap';
     /* 0.36.199: «ابدأ فاضي» اتشال من الشريط — بقى في الإعدادات. والشريط فيه لينك دخول المدير */
     var bt = document.createElement('a');
     bt.href = '#';
@@ -137,7 +138,7 @@
     /* 0.201: اختيار دور تجريبي — كل دور بيشوف اللي يخصه */
     var rl = document.createElement('select');
     rl.setAttribute('aria-label', 'اختيار الدور التجريبي');
-    rl.style.cssText = 'font:inherit;background:#fff;color:#7A4B00;border:1px solid #E9C46A;border-radius:8px;padding:6px 8px;min-height:40px';
+    rl.style.cssText = 'font:inherit;background:#fff;color:#7A4B00;border:1px solid #E9C46A;border-radius:8px;padding:6px 8px;min-height:44px';
     var ROLES = [['reception', 'استقبال'], ['admin', 'مدير'], ['doctor', 'طبيب'], ['nurse', 'تمريض'], ['cashier', 'محاسب']];
     var usAll = []; try { usAll = (JSON.parse(localStorage.getItem(UK) || '{}').users) || []; } catch (e) {}
     var curRole = ''; try { var _cs = JSON.parse(localStorage.getItem(SK) || '{}'); var _cu = usAll.filter(function (x) { return x.u === _cs.u })[0]; curRole = _cu ? _cu.role : ''; } catch (e) {}
@@ -156,7 +157,27 @@
       try { localStorage.setItem(SK, JSON.stringify({ u: u2.u, t: Date.now() })); } catch (e) {}
       location.reload();
     };
-    b.appendChild(sp); b.appendChild(bl); b.appendChild(rl); b.appendChild(bt);
+    var tools = document.createElement('span');
+    tools.id = 'nh-demo-tools';
+    tools.style.cssText = 'display:inline-flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap';
+    tools.appendChild(bl); tools.appendChild(rl); tools.appendChild(bt);
+    var tg = document.createElement('button');
+    tg.type = 'button';
+    tg.style.cssText = 'font:inherit;background:#fff;color:#7A4B00;border:1px solid #E9C46A;border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer';
+    var seen = false;
+    try { seen = localStorage.getItem('hms.demo.barSeen') === '1'; localStorage.setItem('hms.demo.barSeen', '1'); } catch (e) {}
+    var collapsed = narrow && seen;
+    function paintToggle() {
+      tools.style.display = collapsed ? 'none' : 'inline-flex';
+      tg.textContent = collapsed ? 'أدوات الديمو' : 'طيّ الشريط';
+      tg.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      tg.setAttribute('aria-label', collapsed ? 'إظهار أدوات النسخة التجريبية' : 'طي أدوات النسخة التجريبية');
+      b.style.padding = collapsed ? '3px 8px' : '6px 10px';
+      if (typeof fit === 'function') setTimeout(fit, 0);
+    }
+    tg.onclick = function () { collapsed = !collapsed; paintToggle(); };
+    b.appendChild(sp); b.appendChild(tools); b.appendChild(tg);
+    paintToggle();
     document.body.insertBefore(b, document.body.firstChild);
     /* الدرج لازم يبقى فوق شريط الديمو عشان عنوانه وزرار إغلاقه يبانوا */
     var st0 = document.createElement('style');
