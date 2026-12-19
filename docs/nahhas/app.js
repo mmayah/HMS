@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1';
-const APP_VER='0.36.208';
+const APP_VER='0.36.209';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -8683,7 +8683,7 @@ function subTabsHTML(){
  if(items.length<1)return '';
  return '<div class=subtabs role=navigation aria-label="شاشات '+esc(g.t)+'"><span class=st-lbl>'+esc(g.t)+'</span>'
   +items.map(x=>'<button class="st'+(x===pg?' on':'')+'"'+(x===pg?' aria-current=page':'')+' onclick="go(\''+x+'\')">'+esc(TABS[x]||x)+'</button>').join('')
-  +'<span class=st-hint aria-hidden=true>اسحب ›</span></div>'}
+  +'</div>'}
 window.qkOpen=()=>{
  let el=document.getElementById('qk');
  if(!el){el=document.createElement('div');el.id='qk';document.body.appendChild(el)}

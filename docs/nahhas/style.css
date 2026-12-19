@@ -1771,14 +1771,13 @@ html[data-dark="1"] .flt-active{background:#1e3a8a;color:#dbeafe}
   header .btxt{min-width:0!important;flex:1 1 auto!important}
   header h1#brand{white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;max-width:100%!important}
   header .hbtns{flex:0 0 auto!important}
-  /* شريط الشاشات الفرعية: تلميح سحب وScrollbar واضح */
-  .subtabs{scrollbar-width:thin;scrollbar-color:#64748b transparent;scroll-padding-inline:52px}
+  /* شريط الشاشات الفرعية: Scrollbar واضح */
+  .subtabs{scrollbar-width:thin;scrollbar-color:#64748b transparent;scroll-padding-inline:14px}
   .subtabs::-webkit-scrollbar{height:6px}
   .subtabs::-webkit-scrollbar-thumb{background:#64748b;border-radius:999px}
   .subtabs::-webkit-scrollbar-track{background:transparent}
   .subtabs .st{flex:0 0 auto}
   .subtabs .st.on{box-shadow:inset 0 0 0 2px currentColor}
-  .subtabs .st-hint{position:sticky;left:0;flex:0 0 auto;align-self:stretch;display:inline-flex;align-items:center;padding:0 8px;color:#334155;background:linear-gradient(to right,var(--surface) 55%,transparent);font-size:.78rem;font-weight:900;pointer-events:none}
   .subtabs:after{content:none!important}
   /* بحث وفلاتر لاصقة تحت الهيدر والتابات */
   .filters.sticky-filters,.fltbar{position:sticky!important;top:calc(var(--nh-demo-h,0px) + 110px);z-index:23;background:var(--bg);padding:8px 0;margin-top:0;box-shadow:0 8px 14px -12px rgba(15,23,42,.45)}
@@ -1823,7 +1822,6 @@ html[data-dark="1"] .flt-active{background:#1e3a8a;color:#dbeafe}
   .seccard{min-height:76px}
   .role-task-grid{grid-template-columns:1fr 1fr}
 }
-@media print{.role-tasks,.morebar,.flt-active,.subtabs .st-hint{display:none!important}}
 
 
 /* HMS polish: سطر دواء متعارض مع حساسية/تكرار — أحمر واضح ومش متعلم عليه */
