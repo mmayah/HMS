@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.219';
+const APP_VER='0.36.220';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -1072,7 +1072,7 @@ function renderLogin(msg,ok){const nav=document.getElementById('nav');if(nav)nav
   +(msg?'<p class="lg-err">'+esc(msg)+'</p>':'')
   +'<form id=lg-form><input name=u placeholder="اسم المستخدم" autocomplete=username required dir=ltr>'
   +'<input name=p type=password placeholder="كلمة السر" autocomplete=current-password required dir=ltr>'
-  +'<button class=add>دخول</button></form>'
+  +'<button class=add id=lg-btn>دخول</button></form>'
   +devInitBox()
   +'<p class=hint>أول مرة على الجهاز ده؟ <a href="#" onclick="renderSetup();return false"><b>اعمل حساب المدير</b></a></p>'
   +quickBtn()
@@ -1085,12 +1085,15 @@ function renderLogin(msg,ok){const nav=document.getElementById('nav');if(nav)nav
   const p1=String(d.get('p')||''),p2=String(d.get('p2')||'');
   if(p1.length<8)return renderLogin('الباسورد 8 حروف/أرقام على الأقل');
   if(p1!==p2)return renderLogin('كلمتا المرور غير متطابقتين');
-  const r=await NH.devInit(p1);
+  const _b=_df.querySelector('button');if(_b){_b.disabled=true;_b.textContent='بيتعمل الحساب…'}
+  let r;try{r=await NH.devInit(p1)}catch(e){return renderLogin('تعذّر إنشاء الحساب: '+((e&&e.message)||e))}
   if(!r||!r.ok)return renderLogin((r&&r.msg)||'تعذّر إنشاء الحساب');
   return renderLogin('تم — تم إنشاء حساب المطور. سجّل دخول باسم gama',true)};
  const f=document.getElementById('lg-form');
  f.onsubmit=async ev=>{ev.preventDefault();const d=new FormData(f);
   const un=String(d.get('u')||'').trim(),pw=String(d.get('p')||'');
+  if(!un||!pw)return renderLogin('اكتب اسم المستخدم وكلمة السر');
+  const _lb=document.getElementById('lg-btn');if(_lb){_lb.disabled=true;_lb.textContent='بيدخل…'}
   const us=usersStore(),acc=us.users.find(x=>x.u.toLowerCase()===un.toLowerCase());
   if(!acc)return renderLogin('اسم المستخدم أو كلمة السر غلط');
   if(acc.disabled)return renderLogin('المستخدم متوقف — كلم مدير المستشفى');
@@ -1101,15 +1104,20 @@ const isTrialWeb=()=>{try{return !updIsServer()}catch(e){return true}};
 /* 0.36.27: الدخول السريع كمدير اتقفل نهائيًا — ممنوع أي حد يبقى مدير من غير كلمة سر */
 window.quickAdmin=()=>{toast('الدخول السريع اتقفل — سجّل الدخول بكلمة السر')};
 const quickBtn=()=>isTrialWeb()?'<div class=trialbox><b>نسخة تجربة على المتصفح</b><br>النظام الحقيقي هو برنامج السيرفر (El-Nahas-Server.exe) على كمبيوتر المستشفى. البيانات هنا على هذا المتصفح فقط.<br><b>الدخول بكلمة السر بس</b> — الدخول السريع اتقفل.</div>':'';
-function renderSetup(msg){const nav=document.getElementById('nav');if(nav)nav.innerHTML='';
+function renderSetup(msg,ok,keep){
+ /* 0.36.220: نسخة السيرفر — شاشة أول مرة بس لو السيرفر أكد صفر مستخدمين؛ لو فيه حسابات نروح للدخول */
+ if(window.NH&&typeof NH.needSetup==='function'&&!NH.needSetup())return renderLogin(msg||'فيه حسابات موجودة على السيرفر — سجّل دخول بحسابك');
+ const nav=document.getElementById('nav');if(nav)nav.innerHTML='';
+ keep=keep||{};
  document.getElementById('app').innerHTML='<div class=gate><img src="img/logo.png" alt="" class=gate-logo>'
   +'<h2>أول مرة</h2><p class=gate-en>'+esc(brandEnOf())+'</p><p class=hint>اعمل حساب المدير (صاحب المستشفى). منه هتضيف الموظفين وتحدد كل واحد يشوف إيه.</p>'
-  +(msg?'<p class="'+(ok?'lg-ok':'lg-err')+'">'+esc(msg)+'</p>':'')
-  +'<form id=st-form><input name=name placeholder="اسمك (بيظهر فوق)" required>'
-  +'<input name=u placeholder="اسم المستخدم للدخول" autocomplete=username required dir=ltr>'
-  +'<input name=p type=password placeholder="كلمة السر" autocomplete=new-password required dir=ltr>'
+  +(msg?'<p class="'+(ok?'lg-ok':'lg-err')+'" role=alert>'+esc(msg)+'</p>':'')
+  +'<form id=st-form novalidate><input name=name placeholder="اسمك (بيظهر فوق)" required value="'+esc(keep.name||'')+'">'
+  +'<input name=u placeholder="اسم المستخدم للدخول (إنجليزي، 3 حروف على الأقل)" autocomplete=username required dir=ltr value="'+esc(keep.u||'')+'">'
+  +'<input name=p type=password placeholder="كلمة السر (8 حروف/أرقام على الأقل)" autocomplete=new-password required dir=ltr>'
   +'<input name=p2 type=password placeholder="كلمة السر تاني" autocomplete=new-password required dir=ltr>'
-  +'<button class=add>إنشاء الحساب</button></form>'
+  +'<p class=hint>كلمة السر 8 حروف/أرقام على الأقل.</p>'
+  +'<button class=add id=st-btn>إنشاء الحساب</button></form>'
   +devInitBox()
   +'<p class=hint>عندك حساب بالفعل على الجهاز ده؟ <a href="#" onclick="renderLogin();return false"><b>دخول</b></a></p>'
   +quickBtn()
@@ -1117,14 +1125,22 @@ function renderSetup(msg){const nav=document.getElementById('nav');if(nav)nav.in
  const f=document.getElementById('st-form');
  f.onsubmit=async ev=>{ev.preventDefault();const d=new FormData(f);
   const name=String(d.get('name')||'').trim(),un=String(d.get('u')||'').trim(),p1=String(d.get('p')||''),p2=String(d.get('p2')||'');
-  if(un.length<3)return renderSetup('اسم المستخدم 3 حروف على الأقل');
-  if(p1.length<8)return renderSetup('كلمة السر 8 حروف/أرقام على الأقل');
-  if(p1!==p2)return renderSetup('كلمتا السر غير متطابقتين');
-  const us=usersStore();if(us.users.some(x=>x.u.toLowerCase()===un.toLowerCase()))return renderSetup('الاسم هذا مستخدم');
-  const salt=rnd(16);
-  us.users.push({u:un,name:name||un,role:'admin',salt,hash:await pbk(p1,salt),disabled:false,
-   perm:{pages:PAGE_DEF.map(x=>x[0]),acts:ACT_DEF.map(x=>x[0])},created:Date.now()});
-  saveUsers(us);setSession(un);route='today';render();toast('تم حساب المدير')}}
+  const keep2={name:name,u:un};
+  if(!name)return renderSetup('اكتب اسمك اللي هيظهر فوق',false,keep2);
+  if(un.length<3)return renderSetup('اسم المستخدم 3 حروف على الأقل',false,keep2);
+  if(!/^[A-Za-z0-9_.-]+$/.test(un))return renderSetup('اسم المستخدم إنجليزي بس: حروف وأرقام و _ . - من غير مسافات',false,keep2);
+  if(p1.length<8)return renderSetup('كلمة السر 8 حروف/أرقام على الأقل — اللي كتبتها '+p1.length+' بس',false,keep2);
+  if(p1!==p2)return renderSetup('كلمتا السر غير متطابقتين',false,keep2);
+  const us=usersStore();if(us.users.some(x=>x.u.toLowerCase()===un.toLowerCase()))return renderSetup('الاسم هذا مستخدم',false,keep2);
+  const btn=document.getElementById('st-btn');if(btn){btn.disabled=true;btn.textContent='بيتعمل الحساب…'}
+  try{
+   const salt=rnd(16);
+   us.users.push({u:un,name:name||un,role:'admin',salt,hash:await pbk(p1,salt),disabled:false,
+    perm:{pages:PAGE_DEF.map(x=>x[0]),acts:ACT_DEF.map(x=>x[0])},created:Date.now()});
+   const sv=await saveUsers(us);
+   if(sv&&sv.ok===false)return renderSetup(sv.msg||'تعذّر حفظ الحساب على السيرفر',false,keep2);
+   setSession(un);route='today';render();toast('تم حساب المدير')
+  }catch(e){return renderSetup('تعذّر إنشاء الحساب: '+((e&&e.message)||e),false,keep2)}}}
 
 function bootAuth(){const us=usersStore();if(!us.users.length)return renderSetup();
  const u=curUser();if(!u){
