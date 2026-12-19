@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.205';
+const APP_VER='0.36.206';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -16221,10 +16221,10 @@ window.svcLoad=async(tries)=>{
  if(st.unknown||st.installed===null)box.innerHTML='<div class=warnbox>التشغيل التلقائي: <b>مش قادر أتحقق منه من غير صلاحيات مسؤول</b> — المهمة ممكن تكون متعملة فعلًا.'
   +'<div class=hint>'+esc(st.reason||'')+'</div></div>'
   +'<button class="add sm" onclick="svcOn()">فعّل/أكّد دلوقتي (هيسأل صلاحيات)</button>';
- else if(st.installed)box.innerHTML='<div class=okbox>✅ التشغيل التلقائي مفعّل ومتأكد منه — السيرفر بيقوم لوحده مع الجهاز، ولو وقع يرجع لوحده.</div>'
+ else if(st.installed)box.innerHTML='<div class=okbox>✅ التشغيل التلقائي مفعّل ومتأكد منه — السيرفر بيقوم لوحده مع إقلاع الجهاز من غير تسجيل دخول، ولو وقع يرجع لوحده.</div>'
   +'<div class=hint>الحالة: '+esc(st.state||'')+(st.next?' — المرة الجاية: '+esc(st.next):'')+'</div>'
   +'<button class="add sm grey" onclick="svcOff()">إلغاء التشغيل التلقائي</button>';
- else box.innerHTML='<div class=warnbox>⚠️ التشغيل التلقائي <b>مش مفعّل</b> — لو الجهاز اتقفل، السيرفر مش هيقوم لوحده.'
+ else box.innerHTML='<div class=warnbox>⚠️ التشغيل التلقائي <b>مش مفعّل بالكامل</b> — لو الجهاز اتقفل وفتح، السيرفر مش هيقوم لوحده من غير تسجيل دخول. تشغيل start.cmd يدويًا ما بيفعّلوش.'
   +(st.reason?'<div class=hint>السبب: '+esc(st.reason)+'</div>':'')+'</div>'
   +'<button class="add sm" onclick="svcOn()">فعّل دلوقتي</button>'
   +'<div class=hint>هيظهر سؤال من ويندوز بيطلب صلاحية مسؤول — اضغط «نعم» وهو يظبط نفسه.</div>';
