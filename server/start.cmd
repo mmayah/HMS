@@ -32,10 +32,33 @@ if exist "%APP%node.exe" goto havenode
 where node >nul 2>nul
 if errorlevel 1 goto noengine
 set "NODE=node"
-goto mklog
+goto checkver
 
 :havenode
 set "NODE=%APP%node.exe"
+goto checkver
+
+rem فحص إصدار المحرك: السيرفر محتاج Node 22.5 أو أحدث (node:sqlite)
+:checkver
+set "NODEMAJ="
+set "NODEMIN="
+for /f "usebackq tokens=1,2 delims=." %%A in (`"%NODE%" -p "process.versions.node" 2^>nul`) do (set "NODEMAJ=%%A" & set "NODEMIN=%%B")
+if not defined NODEMAJ goto oldnode
+if %NODEMAJ% LSS 22 goto oldnode
+if %NODEMAJ%==22 if %NODEMIN% LSS 5 goto oldnode
+goto mklog
+
+:oldnode
+echo.
+echo ================================================================
+echo   [!] Node.js version is too old: %NODEMAJ%.%NODEMIN%
+echo   [!] إصدار Node اللي على الجهاز قديم ^(%NODEMAJ%.%NODEMIN%^) والسيرفر محتاج 22.5 أو أحدث.
+echo   الحل: استخدم الحزمة اللي فيها node.exe جوه مجلد السيرفر،
+echo   أو ثبّت Node.js 22 LTS من nodejs.org وشغّل start.cmd تاني.
+echo ================================================================
+echo.
+pause
+exit /b 1
 
 :mklog
 if not exist "%APP%logs" mkdir "%APP%logs" 2>nul
