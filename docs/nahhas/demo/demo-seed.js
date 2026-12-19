@@ -427,14 +427,18 @@
               date: addDays(refDate, -(3 + (i * 7) % 80)), time: '10:' + (10 + (i % 5) * 10),
               no: i + 1, fee: 0, status: 'done', overlap: 0, doneAt: '10:45'
             });
-            var todayKid = i < 4;
+            /* HMS polish: أول ٣ رضّع دول بتوع الحضانات — مواعيد عيادة النهارده
+               بتروح للأطفال ٤..٧ عشان المنوّم ما يبقاش في العيادة في نفس الوقت،
+               والوقت مكتوب بصفرين دايمًا (11:00 مش 11:0). */
+            var todayKid = i >= 3 && i < 7;
+            var slot = i - 3;
             st.appts.push({
               id: ++maxApptId, patient: kid.id, clinic: pedsClinic.id, doctor: doc,
               date: todayKid ? refDate : addDays(refDate, -(1 + (i * 11) % 40)),
-              time: todayKid ? ('11:' + (i * 10)) : '12:00',
+              time: todayKid ? ('11:' + (slot * 10 < 10 ? '0' : '') + (slot * 10)) : '12:00',
               no: 40 + i, fee: 0,
-              status: todayKid ? (i < 2 ? 'waiting' : i === 2 ? 'called' : 'done') : 'done',
-              overlap: 0, doneAt: todayKid && i < 3 ? '' : '12:30'
+              status: todayKid ? (slot < 2 ? 'waiting' : slot === 2 ? 'called' : 'done') : 'done',
+              overlap: 0, doneAt: todayKid && slot < 3 ? '' : '12:30'
             });
           }
         });
@@ -496,6 +500,17 @@
         }
         addAllergy(1000200, 'بنسلين', 'طفح جلدي وحكة بعد جرعة بنسلين سابقة', 'شديدة');
         addAllergy(1000385, 'سيفالوسبورين', 'تورم بالشفاه بعد سيفترياكسون', 'متوسطة');
+        /* HMS polish: حالتا الحساسية القابلتين للعرض لازم يبقوا حديثتين ولسه جداد
+           (RX-1099 كانت بتاريخ سبتمبر ولسه «جديدة») — التاريخ والحالة بس، من غير
+           أي تغيير في البنود أو الأسعار أو الإجماليات. */
+        [['RX-1099', refDate], ['RX-1084', addDays(refDate, -1)]].forEach(function (pair) {
+          (st.rxs || []).forEach(function (r) {
+            if (String(r.no || '') !== pair[0]) return;
+            r.date = pair[1]; r.status = 'new';
+            delete r.dispAt; delete r.dispBy; delete r.dispensedAt;
+            if (!r.invoice) delete r.invoice;
+          });
+        });
         addAllergy(1000222, 'سلفا', 'طفح جلدي', 'متوسطة');
         /* نتائج معمل لكل بند للطلبات اللي نتيجتها جاهزة/معتمدة/اتسلمت */
         var LABV = {
@@ -552,6 +567,38 @@
         });
         (st.surgeries || []).forEach(function (x) {
           if (!x.durMin && (x.status === 'scheduled' || x.status === 'in_theatre')) x.durMin = 120;
+        });
+        /* HMS polish — تأكيد اتساق البذرة: المنوّم النشط (ومنهم رضّع الحضانات)
+           ما ينفعش يبقى عنده موعد عيادة النهارده منتظر/تحت الكشف في نفس الوقت.
+           أي تعارض بيتصلّح من غير ما عدد مواعيد النهارده أو الإجماليات تتغير. */
+        var activeAdmOf = {};
+        (st.admissions || []).forEach(function (a) {
+          if (a.status === 'active') activeAdmOf[+a.patient] = a;
+        });
+        (st.appts || []).forEach(function (a) {
+          var adm = activeAdmOf[+a.patient];
+          if (!adm || String(a.date || '') !== refDate ||
+              (a.status !== 'waiting' && a.status !== 'called')) return;
+          if (String(adm.dateIn || '') === refDate) {
+            /* اتكشف في العيادة الصبح وبعدين اتنوّم — نفس اليوم ونفس الفاتورة */
+            a.time = '09:30'; a.status = 'done'; a.doneAt = '09:45';
+          } else {
+            /* منوّم من قبل النهارده: الموعد بيروح لمريض تاني مش منوّم،
+               وفاتورته المرتبطة بتتنقل معاه عشان الإجماليات ما تتغيرش */
+            var busy = {};
+            (st.appts || []).forEach(function (x) {
+              if (String(x.date || '') === refDate) busy[+x.patient] = 1;
+            });
+            var cand = (st.patients || []).filter(function (p) {
+              return !p.deleted && !activeAdmOf[+p.id] && !busy[+p.id];
+            }).sort(function (x, y) { return (+x.id) - (+y.id); })[0];
+            if (cand) {
+              (st.invoices || []).forEach(function (v) {
+                if (+v.appt === +a.id) v.patient = cand.id;
+              });
+              a.patient = cand.id;
+            } else { a.status = 'done'; a.doneAt = a.doneAt || '12:30'; }
+          }
         });
       })();
       (function walk(o) {

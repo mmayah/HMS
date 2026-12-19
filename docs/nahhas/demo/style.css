@@ -1825,3 +1825,8 @@ html[data-dark="1"] .flt-active{background:#1e3a8a;color:#dbeafe}
 }
 @media print{.role-tasks,.morebar,.flt-active,.subtabs .st-hint{display:none!important}}
 
+
+/* HMS polish: سطر دواء متعارض مع حساسية/تكرار — أحمر واضح ومش متعلم عليه */
+.rx-alert-row td{background:rgba(180,35,24,.08)!important;border-top:2px solid #B42318;border-bottom:2px solid #B42318}
+.rx-line-warn{color:#B42318;font-weight:700;font-size:.86em;margin-top:4px;line-height:1.5}
+.app-version{text-align:center;color:var(--muted,#475569);font-size:.78em;padding:10px 0 84px}
