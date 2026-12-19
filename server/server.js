@@ -953,6 +953,8 @@ const COLL_PAGES = {
   shiftSwap: ['shiftswap', 'shifts', 'hr'],
   attPunch: ['att', 'attimp', 'hr'],
   auths: ['insurance', 'claims'],
+  waLog: ['patients','invoices','queue','lab','rad'],
+  shiftHandovers: ['nursing','inpatient','er','invoices','queue'],
   patients: ['patients', 'queue', 'inpatient', 'er', 'or', 'lab', 'pharmacy', 'invoices', 'nursing', 'claims', 'insurance'],
   charges: ['patients', 'invoices', 'accounts'],
   allergies: ['patients'],
