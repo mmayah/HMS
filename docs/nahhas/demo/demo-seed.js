@@ -358,6 +358,202 @@
             });
           });
       }
+      /* HMS دفعة التشغيل السريري: أطفال/رضع وحضانات وحساسية ونتائج معمل لكل بند
+         وحالة أسرّة قابلة للعرض — من غير أي فواتير جديدة أو تغيير إجماليات مالية.
+         مواعيد البالغين اللي كانت في عيادة الأطفال بتتنقل للباطنة (نفس التاريخ/الرسم)،
+         وبيتضاف ٢٤ طفلًا/رضيعًا بمواعيد أطفال و٣ تنويمات حضانة لرضع. */
+      (function clinicalSeed() {
+        if (!refDate || (st.cfg && st.cfg._clinicalSeed)) return;
+        if (st.cfg) st.cfg._clinicalSeed = 1;
+        function addDays(iso, n) {
+          var d = new Date(iso + 'T00:00:00Z');
+          d.setUTCDate(d.getUTCDate() + n);
+          return d.toISOString().slice(0, 10);
+        }
+        function birthMonthsAgo(months) {
+          var r = refDate.split('-'), y = +r[0], m = +r[1] - months;
+          while (m <= 0) { m += 12; y--; }
+          return y + '-' + (m < 10 ? '0' : '') + m + '-10';
+        }
+        var pedsClinic = (st.clinics || []).filter(function (c) { return /أطفال/.test(c.name || ''); })[0];
+        var intClinic = (st.clinics || []).filter(function (c) { return /باطنة/.test(c.name || ''); })[0];
+        var pedsDocs = (st.doctors || []).filter(function (d) { return /أطفال/.test(d.spec || ''); });
+        var intDocs = (st.doctors || []).filter(function (d) { return /باطنة/.test(d.spec || ''); });
+        if (pedsClinic && intClinic && intDocs.length) {
+          var moved = {}, mi = 0;
+          (st.appts || []).forEach(function (a) {
+            if (+a.clinic !== +pedsClinic.id) return;
+            var age = ageAt(patOf[+a.patient], refDate);
+            if (age == null || age < 18) return;
+            a.clinic = intClinic.id;
+            a.doctor = intDocs[mi++ % intDocs.length].id;
+            moved[+a.id] = 1;
+          });
+          (st.invoices || []).forEach(function (v) {
+            if (moved[+v.appt] && +v.clinic === +pedsClinic.id) v.clinic = intClinic.id;
+          });
+        }
+        var firstM = ['يوسف', 'عمر', 'آدم', 'حمزة', 'سليم', 'كريم', 'زياد', 'طارق', 'حسن', 'علي', 'مازن', 'رامي'];
+        var firstF = ['مريم', 'نور', 'ليان', 'حبيبة', 'فريدة', 'سلمى', 'جودي', 'رنا', 'هنا', 'ملك', 'تاليا', 'دارين'];
+        var fam = ['الشاذلي', 'عبد الرحمن', 'حسانين', 'النجار', 'سليمان', 'عوض', 'الشريف', 'منصور', 'حبيب', 'رزق', 'عثمان', 'فاروق'];
+        var monthsList = [2, 4, 6, 9, 12, 15, 18, 22, 30, 36, 42, 48, 54, 60, 72, 84, 96, 108, 120, 132, 144, 60, 84, 108];
+        var maxPatId = (st.patients || []).reduce(function (m, x) { return Math.max(m, +x.id || 0); }, 1000000);
+        var maxPatNo = (st.patients || []).reduce(function (m, x) { return Math.max(m, +x.no || 0); }, 1000);
+        var maxApptId = (st.appts || []).reduce(function (m, x) { return Math.max(m, +x.id || 0); }, 1000000);
+        var kids = [];
+        monthsList.forEach(function (months, i) {
+          var female = i % 2 === 1;
+          var first = female ? firstF[(i - 1) / 2] : firstM[i / 2];
+          var father = ['أحمد', 'محمد', 'محمود', 'خالد', 'سامح', 'وليد'][i % 6];
+          var guardian = (female ? 'والدة الطفلة' : 'والد الطفل') + ': ' + father + ' ' + fam[i % fam.length];
+          var phone = '010' + String(20000000 + i * 137913).slice(0, 8);
+          var kid = {
+            id: ++maxPatId, no: String(++maxPatNo),
+            name: first + ' ' + father + ' ' + fam[i % fam.length],
+            phone: phone, sex: female ? 'أنثى' : 'ذكر',
+            birth: birthMonthsAgo(months), birthEstimated: 1,
+            ageEntered: { y: Math.floor(months / 12), mo: months % 12, at: refDate },
+            gov: 'المنوفية', markaz: 'شبين الكوم', addr: 'شبين الكوم — المنوفية',
+            notes: 'ولي الأمر: ' + guardian + ' — تليفون الولي ' + phone,
+            marital: '', blood: ['O+', 'A+', 'B+', 'AB+'][i % 4], nation: 'مصري',
+            created: addDays(refDate, -Math.min(months * 20, 300)),
+            by: 'أ. هدى مصطفى كامل'
+          };
+          st.patients.push(kid); patOf[+kid.id] = kid; kids.push(kid);
+          if (pedsClinic && pedsDocs.length) {
+            var doc = pedsDocs[i % pedsDocs.length].id;
+            st.appts.push({
+              id: ++maxApptId, patient: kid.id, clinic: pedsClinic.id, doctor: doc,
+              date: addDays(refDate, -(3 + (i * 7) % 80)), time: '10:' + (10 + (i % 5) * 10),
+              no: i + 1, fee: 0, status: 'done', overlap: 0, doneAt: '10:45'
+            });
+            var todayKid = i < 4;
+            st.appts.push({
+              id: ++maxApptId, patient: kid.id, clinic: pedsClinic.id, doctor: doc,
+              date: todayKid ? refDate : addDays(refDate, -(1 + (i * 11) % 40)),
+              time: todayKid ? ('11:' + (i * 10)) : '12:00',
+              no: 40 + i, fee: 0,
+              status: todayKid ? (i < 2 ? 'waiting' : i === 2 ? 'called' : 'done') : 'done',
+              overlap: 0, doneAt: todayKid && i < 3 ? '' : '12:30'
+            });
+          }
+        });
+        /* ٣ رضّع في الحضانات (INC-1..3) — من غير فاتورة دلوقتي، الإقامة بتتفوتر عند الخروج */
+        var incBeds = (st.beds || []).filter(function (b) { return +b.dept === 1000003; })
+          .sort(function (a, b) { return (+a.id) - (+b.id); });
+        var maxAdmId = (st.admissions || []).reduce(function (m, x) { return Math.max(m, +x.id || 0); }, 1000000);
+        var incDx = ['يرقان وليدي — متابعة وعلاج ضوئي بالحضانة',
+          'نقص وزن الولادة — تغذية ومتابعة بالحضانة',
+          'ضيق تنفس وليدي بسيط — أكسجين ومتابعة بالحضانة'];
+        kids.slice(0, 3).forEach(function (kid, i) {
+          var bed = incBeds[i]; if (!bed) return;
+          var inDate = addDays(refDate, -(i + 1));
+          st.admissions.push({
+            id: ++maxAdmId, no: String(maxAdmId), patient: kid.id, dept: 1000003, bed: bed.id,
+            doctor: pedsDocs.length ? pedsDocs[i % pedsDocs.length].name : 'د. هدى فتحي السيد',
+            dx: incDx[i],
+            notes: 'رضيع بالحضانة — ' + kid.notes + '. متابعة علامات حيوية وتغذية كل ٣ ساعات.',
+            dateIn: inDate, atIn: '09:30', atInISO: inDate + 'T09:30:00',
+            roomType: 5, roomTypeName: 'حضانة', nightRate: 1900,
+            periods: [{ bed: bed.id, rtype: 5, rtypeName: 'حضانة', price: 1900, from: inDate + 'T09:30:00', to: null }],
+            dateOut: '', atOut: '', atOutISO: '', nights: 0, days: 0,
+            status: 'active', by: 'أ. هدى مصطفى كامل',
+            vitals: [{ id: 1, date: refDate, at: '12:30', temp: '36.8', bp: '', pulse: String(138 + i * 4),
+              resp: String(40 + i * 2), spo2: '98', sugar: '', by: 'التمريض' }],
+            meds: [], notes2: [], handover: []
+          });
+        });
+        /* حالة أسرّة قابلة للعرض: واحد تنظيف وواحد خارج الخدمة */
+        (st.beds || []).forEach(function (b) {
+          if (b.name === '107') { b.clean = 1; b.cleanSince = refDate + ' 09:15'; b.cleanReason = 'خروج مريض'; }
+          if (b.name === '208') { b.oos = 1; b.oosSince = refDate + ' 08:00'; b.oosReason = 'صيانة تكييف'; }
+        });
+        /* مادة فعالة للأصناف الشائعة عشان فحص الحساسية/التكرار يشتغل بالاسم والمادة */
+        var ingRules = [
+          [/أموكسيل|أموكسيسيلين/, 'أموكسيسيلين'], [/أمبيسيلين/, 'أمبيسيلين'],
+          [/سيفترياكسون|سيفوتاكس|سيفالوسبورين/, 'سيفالوسبورين'],
+          [/باراسيتامول|سيتال|بانادول/, 'باراسيتامول'],
+          [/ديكلوفيناك|فولتارين|كتافلام/, 'ديكلوفيناك'],
+          [/بروفين|ايبوبروفين|إيبوبروفين/, 'إيبوبروفين'],
+          [/أسبوسيد|أسبرين|اسبرين/, 'أسبرين'], [/أوجمنتين/, 'أموكسيسيلين'],
+          [/زيثروماكس/, 'أزيثروميسين'], [/ميترونيدازول/, 'ميترونيدازول']
+        ];
+        (st.items || []).forEach(function (it) {
+          if (it.ing) return;
+          for (var r = 0; r < ingRules.length; r++) {
+            if (ingRules[r][0].test(it.name || '')) { it.ing = ingRules[r][1]; break; }
+          }
+        });
+        /* حساسية قابلة للعرض: روشتة جديدة فيها أمبيسيلين لمريض عنده حساسية بنسلين،
+           وروشتة سيفالوسبورين مكررة لمريض عنده حساسية سيفالوسبورين */
+        if (!Array.isArray(st.allergies)) st.allergies = [];
+        function addAllergy(pid, substance, reaction, severity) {
+          if (!patOf[+pid]) return;
+          if (st.allergies.some(function (a) { return +a.patient === +pid && a.substance === substance; })) return;
+          var nid = st.allergies.reduce(function (m, a) { return Math.max(m, +a.id || 0); }, 1000000) + 1;
+          st.allergies.push({ id: nid, patient: +pid, date: refDate, by: 'د. أحمد سامي عبد الله',
+            substance: substance, reaction: reaction, severity: severity });
+        }
+        addAllergy(1000200, 'بنسلين', 'طفح جلدي وحكة بعد جرعة بنسلين سابقة', 'شديدة');
+        addAllergy(1000385, 'سيفالوسبورين', 'تورم بالشفاه بعد سيفترياكسون', 'متوسطة');
+        addAllergy(1000222, 'سلفا', 'طفح جلدي', 'متوسطة');
+        /* نتائج معمل لكل بند للطلبات اللي نتيجتها جاهزة/معتمدة/اتسلمت */
+        var LABV = {
+          'صورة دم كاملة CBC': ['13.2', 'g/dL', '12-16'], 'صورة دم مع صفائح': ['13.6', 'g/dL', '12-16'],
+          'سكر صائم': ['104', 'mg/dL', '70-99'], 'سكر عشوائي': ['128', 'mg/dL', '70-140'],
+          'سكر تراكمي HbA1c': ['6.1', '%', '4.0-5.6'], 'كوليسترول كلي': ['186', 'mg/dL', '0-200'],
+          'دهون ثلاثية': ['142', 'mg/dL', '0-150'], 'HDL': ['48', 'mg/dL', '40-60'],
+          'LDL': ['112', 'mg/dL', '0-130'], 'بولينا': ['32', 'mg/dL', '15-45'],
+          'كرياتينين': ['0.9', 'mg/dL', '0.6-1.3'], 'حمض يوريك': ['5.8', 'mg/dL', '3.5-7.2'],
+          'ألبومين': ['4.1', 'g/dL', '3.5-5.0'], 'بيليروبين كلي': ['0.8', 'mg/dL', '0.2-1.2'],
+          'SGOT': ['34', 'U/L', '5-40'], 'SGPT': ['41', 'U/L', '7-56'],
+          'صوديوم': ['140', 'mmol/L', '136-145'], 'بوتاسيوم': ['4.3', 'mmol/L', '3.5-5.1'],
+          'كالسيوم': ['9.4', 'mg/dL', '8.5-10.5'], 'سرعة ترسيب ESR': ['18', 'mm/hr', '0-20'],
+          'CRP': ['14', 'mg/L', '0-10'], 'فيتامين د': ['24', 'ng/mL', '30-100'],
+          'فيتامين ب١٢': ['420', 'pg/mL', '200-900'], 'هرمون الغدة TSH': ['2.4', 'mIU/L', '0.4-4.2'],
+          'T3': ['132', 'ng/dL', '80-200'], 'T4': ['8.1', 'µg/dL', '5.0-12.0'],
+          'حمل رقمي BHCG': ['2', 'mIU/mL', '0-5'], 'أميلاز': ['72', 'U/L', '30-110'],
+          'إنزيمات القلب Troponin': ['0.02', 'ng/mL', '0-0.04'],
+          'تحليل بول كامل': ['طبيعي — لا سكر ولا زلال', '', ''],
+          'مزرعة بول': ['لا يوجد نمو بكتيري', '', ''],
+          'هيباتيت B': ['سلبي', '', ''], 'هيباتيت C': ['سلبي', '', ''],
+          'فيروس HIV': ['سلبي', '', ''], 'تحليل براز': ['لا طفيليات', '', ''],
+          'وظائف كبد وكلى': ['ضمن المعدل الطبيعي', '', '']
+        };
+        function flagOf(v, range) {
+          var n = parseFloat(String(v).replace(/[^0-9.\-]/g, ''));
+          var m = String(range || '').match(/([0-9.]+)\s*-\s*([0-9.]+)/);
+          if (isNaN(n) || !m) return '';
+          return n < +m[1] ? 'low' : n > +m[2] ? 'high' : 'normal';
+        }
+        (st.orders || []).forEach(function (o) {
+          if ((o.kind || 'lab') === 'rad') {
+            if (!o.findings && o.result) o.findings = o.result;
+            return;
+          }
+          var ready = ['resulted', 'verified', 'delivered'].indexOf(o.status) >= 0;
+          (o.items || []).forEach(function (i, ix) {
+            var t = LABV[String(i.name || '').trim()];
+            if (t) {
+              if (!i.unit) i.unit = t[1];
+              if (!i.range) i.range = t[2];
+              if (ready && (i.value == null || i.value === '')) {
+                var base = parseFloat(t[0]);
+                if (!isNaN(base) && t[2]) {
+                  var f = [0.95, 1, 1.05, 1.12, 0.9][((+o.id || 0) + ix) % 5];
+                  var v = base * f;
+                  i.value = String(Math.round(v * 100) / 100);
+                } else i.value = t[0];
+                i.done = true;
+                i.flag = flagOf(i.value, i.range);
+              }
+            }
+          });
+        });
+        (st.surgeries || []).forEach(function (x) {
+          if (!x.durMin && (x.status === 'scheduled' || x.status === 'in_theatre')) x.durMin = 120;
+        });
+      })();
       (function walk(o) {
         if (!o || typeof o !== 'object') return;
         Object.keys(o).forEach(function (k) {
