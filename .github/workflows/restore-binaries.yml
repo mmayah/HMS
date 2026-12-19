@@ -33,357 +33,357 @@ jobs:
 
           SOURCE_SHA = "e95cfeffa7d19684115aef09f7c125cd3fa419cf"
           MANIFEST = json.loads(r'''[
- {
-  "path": "docs/nahhas/demo/docs/launch-plan-p1.png",
-  "size": 60064,
-  "sha256": "186649b16db1e6ec7b9335a345ff7fcf29cd796c21a035bd4e8ff9589803fb27"
- },
- {
-  "path": "docs/nahhas/demo/docs/launch-plan.pdf",
-  "size": 735016,
-  "sha256": "bf3e2507abdadf043cdd52a9b21402eb8834ae30f967b24273ee716cec6e69b4"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Almarai-arabic-400.woff2",
-  "size": 31672,
-  "sha256": "530903c9168cfc13d3ef363b71c042d5c887476c4454a91223309465ae89c87f"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Almarai-arabic-700.woff2",
-  "size": 32912,
-  "sha256": "006fba6fe32a900c60f154cc9e2e142bf075078dc97a94715dd9f1f5d4e4421e"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Almarai-arabic-800.woff2",
-  "size": 33328,
-  "sha256": "7acac6ae3ea4d4eeb7c9b636856c46274f5904e02caff83a545d75ebb9754faf"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Almarai-latin-400.woff2",
-  "size": 17468,
-  "sha256": "6f289856f002502ea9cc6aa85c2fd509f8aa6c3a17b5adf08f2ccc148cfeea4f"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Almarai-latin-700.woff2",
-  "size": 17392,
-  "sha256": "53706a39de7c9d9b74032b0af6549cf9809e3f98b343ea5b054a25e10b1c2e7a"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Almarai-latin-800.woff2",
-  "size": 19280,
-  "sha256": "7f9acc49f37d11319a44ecf80edb205f11cffddcb3013a0bbbc6af46dcf12b9c"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Cairo-arabic-400.woff2",
-  "size": 30896,
-  "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Cairo-arabic-600.woff2",
-  "size": 30896,
-  "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Cairo-arabic-700.woff2",
-  "size": 30896,
-  "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Cairo-latin-400.woff2",
-  "size": 33820,
-  "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Cairo-latin-600.woff2",
-  "size": 33820,
-  "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Cairo-latin-700.woff2",
-  "size": 33820,
-  "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
- },
- {
-  "path": "docs/nahhas/demo/fonts/PlexArabic-arabic-400.woff2",
-  "size": 42848,
-  "sha256": "6010e7fd0dce5d527583951750728cbe3c895efbd16aa0f809ab8c824878c9d8"
- },
- {
-  "path": "docs/nahhas/demo/fonts/PlexArabic-arabic-500.woff2",
-  "size": 45296,
-  "sha256": "90aef64fea9794f232332e907d45810ab268d1a11721340025eba2a2cdb36d5c"
- },
- {
-  "path": "docs/nahhas/demo/fonts/PlexArabic-arabic-700.woff2",
-  "size": 44280,
-  "sha256": "04c730b4292731ccedadd5bd80756124364ae4923895145d9cd7b1f28e443de1"
- },
- {
-  "path": "docs/nahhas/demo/fonts/PlexArabic-latin-400.woff2",
-  "size": 19164,
-  "sha256": "9ed8dcb02e6c7246de4c120295fafa39a7bb73085f4951a4524a07dc911069f2"
- },
- {
-  "path": "docs/nahhas/demo/fonts/PlexArabic-latin-500.woff2",
-  "size": 20088,
-  "sha256": "be6a3b2e37f3ad67aa822a55ce356d28c416331c97530a1ec076c2118240ca2d"
- },
- {
-  "path": "docs/nahhas/demo/fonts/PlexArabic-latin-700.woff2",
-  "size": 19504,
-  "sha256": "ae2d59f91ecf9f7ed279e4a1fc1a9da8170fb0ce5b9152917a8f759033f5777c"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Tajawal-arabic-400.woff2",
-  "size": 8932,
-  "sha256": "6c9081fd00db08800850fa7d214593aa94992be5159e97557aa60197252cb95a"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Tajawal-arabic-500.woff2",
-  "size": 8940,
-  "sha256": "4255019c1cd986f7cda7869df69baf72730d61304ae14baba4acfeb13085da54"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Tajawal-arabic-700.woff2",
-  "size": 9024,
-  "sha256": "fa5e72326681abee3a4952be582e1c2c2abb27932ef262610c078ce89541f919"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Tajawal-latin-400.woff2",
-  "size": 10256,
-  "sha256": "b081f7bf790678b56a2c0502651d6873cbabc09e78fe40655df15f918b1e369b"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Tajawal-latin-500.woff2",
-  "size": 9900,
-  "sha256": "9986de5db80ec050300f1cea25d651a5779ae62b91a39b5667ac23d0c7668cbb"
- },
- {
-  "path": "docs/nahhas/demo/fonts/Tajawal-latin-700.woff2",
-  "size": 9996,
-  "sha256": "de8f431c146ab1feb612cb7ced0842ae5c4e2f12067d13db0badeca73977200b"
- },
- {
-  "path": "docs/nahhas/demo/guides/server-install-guide-ar.pdf",
-  "size": 491655,
-  "sha256": "4d645b85b11d2e48ee2783b7bf36faf1e6f47bac49a0ce6cc4ddaf475a0f53c1"
- },
- {
-  "path": "docs/nahhas/demo/guides/trial-week-plan-ar.pdf",
-  "size": 368532,
-  "sha256": "f6e4716e2a9fca05c79892aa2a017260023f50845296331a93d7ab3c7a90c378"
- },
- {
-  "path": "docs/nahhas/demo/img/favicon.png",
-  "size": 2986,
-  "sha256": "a092de10e14cf962319402166bdaba4ec56d44b261cb48fe3640abd80ab32e9c"
- },
- {
-  "path": "docs/nahhas/demo/img/gama-icon-180.png",
-  "size": 12435,
-  "sha256": "b848d23ae0ec04e40fad4041682881da9516d2a8f11f0149f34c1709d93ec78c"
- },
- {
-  "path": "docs/nahhas/demo/img/gama-icon-32.png",
-  "size": 794,
-  "sha256": "db00a151cc982459a323c2228926258b09772a3f87ef82280181ec034ffb8747"
- },
- {
-  "path": "docs/nahhas/demo/img/icon-192.png",
-  "size": 10494,
-  "sha256": "587fc72ddd3ba51f945e7f35ca9701a491f9acbe927eeefdaef0e3c822279d34"
- },
- {
-  "path": "docs/nahhas/demo/img/icon-512.png",
-  "size": 45956,
-  "sha256": "cbac55bec14e4c2bdd5dc4f42f7bd4082a74f4ccdc47420958263dbbc2aacc8c"
- },
- {
-  "path": "docs/nahhas/demo/img/logo.png",
-  "size": 72077,
-  "sha256": "5602014d124662aa83c58e4f287bb907d14b3fcbfb50b88b5eb05b9b730064e2"
- },
- {
-  "path": "docs/nahhas/demo/img/nh-shield.png",
-  "size": 61256,
-  "sha256": "eeb9d0f54546a107161272c458cdfed02660b57176f0bf4c952cae08ed5367b4"
- },
- {
-  "path": "docs/nahhas/docs/launch-plan-p1.png",
-  "size": 60064,
-  "sha256": "186649b16db1e6ec7b9335a345ff7fcf29cd796c21a035bd4e8ff9589803fb27"
- },
- {
-  "path": "docs/nahhas/docs/launch-plan.pdf",
-  "size": 735016,
-  "sha256": "bf3e2507abdadf043cdd52a9b21402eb8834ae30f967b24273ee716cec6e69b4"
- },
- {
-  "path": "docs/nahhas/fonts/Almarai-arabic-400.woff2",
-  "size": 31672,
-  "sha256": "530903c9168cfc13d3ef363b71c042d5c887476c4454a91223309465ae89c87f"
- },
- {
-  "path": "docs/nahhas/fonts/Almarai-arabic-700.woff2",
-  "size": 32912,
-  "sha256": "006fba6fe32a900c60f154cc9e2e142bf075078dc97a94715dd9f1f5d4e4421e"
- },
- {
-  "path": "docs/nahhas/fonts/Almarai-arabic-800.woff2",
-  "size": 33328,
-  "sha256": "7acac6ae3ea4d4eeb7c9b636856c46274f5904e02caff83a545d75ebb9754faf"
- },
- {
-  "path": "docs/nahhas/fonts/Almarai-latin-400.woff2",
-  "size": 17468,
-  "sha256": "6f289856f002502ea9cc6aa85c2fd509f8aa6c3a17b5adf08f2ccc148cfeea4f"
- },
- {
-  "path": "docs/nahhas/fonts/Almarai-latin-700.woff2",
-  "size": 17392,
-  "sha256": "53706a39de7c9d9b74032b0af6549cf9809e3f98b343ea5b054a25e10b1c2e7a"
- },
- {
-  "path": "docs/nahhas/fonts/Almarai-latin-800.woff2",
-  "size": 19280,
-  "sha256": "7f9acc49f37d11319a44ecf80edb205f11cffddcb3013a0bbbc6af46dcf12b9c"
- },
- {
-  "path": "docs/nahhas/fonts/Cairo-arabic-400.woff2",
-  "size": 30896,
-  "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
- },
- {
-  "path": "docs/nahhas/fonts/Cairo-arabic-600.woff2",
-  "size": 30896,
-  "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
- },
- {
-  "path": "docs/nahhas/fonts/Cairo-arabic-700.woff2",
-  "size": 30896,
-  "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
- },
- {
-  "path": "docs/nahhas/fonts/Cairo-latin-400.woff2",
-  "size": 33820,
-  "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
- },
- {
-  "path": "docs/nahhas/fonts/Cairo-latin-600.woff2",
-  "size": 33820,
-  "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
- },
- {
-  "path": "docs/nahhas/fonts/Cairo-latin-700.woff2",
-  "size": 33820,
-  "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
- },
- {
-  "path": "docs/nahhas/fonts/PlexArabic-arabic-400.woff2",
-  "size": 42848,
-  "sha256": "6010e7fd0dce5d527583951750728cbe3c895efbd16aa0f809ab8c824878c9d8"
- },
- {
-  "path": "docs/nahhas/fonts/PlexArabic-arabic-500.woff2",
-  "size": 45296,
-  "sha256": "90aef64fea9794f232332e907d45810ab268d1a11721340025eba2a2cdb36d5c"
- },
- {
-  "path": "docs/nahhas/fonts/PlexArabic-arabic-700.woff2",
-  "size": 44280,
-  "sha256": "04c730b4292731ccedadd5bd80756124364ae4923895145d9cd7b1f28e443de1"
- },
- {
-  "path": "docs/nahhas/fonts/PlexArabic-latin-400.woff2",
-  "size": 19164,
-  "sha256": "9ed8dcb02e6c7246de4c120295fafa39a7bb73085f4951a4524a07dc911069f2"
- },
- {
-  "path": "docs/nahhas/fonts/PlexArabic-latin-500.woff2",
-  "size": 20088,
-  "sha256": "be6a3b2e37f3ad67aa822a55ce356d28c416331c97530a1ec076c2118240ca2d"
- },
- {
-  "path": "docs/nahhas/fonts/PlexArabic-latin-700.woff2",
-  "size": 19504,
-  "sha256": "ae2d59f91ecf9f7ed279e4a1fc1a9da8170fb0ce5b9152917a8f759033f5777c"
- },
- {
-  "path": "docs/nahhas/fonts/Tajawal-arabic-400.woff2",
-  "size": 8932,
-  "sha256": "6c9081fd00db08800850fa7d214593aa94992be5159e97557aa60197252cb95a"
- },
- {
-  "path": "docs/nahhas/fonts/Tajawal-arabic-500.woff2",
-  "size": 8940,
-  "sha256": "4255019c1cd986f7cda7869df69baf72730d61304ae14baba4acfeb13085da54"
- },
- {
-  "path": "docs/nahhas/fonts/Tajawal-arabic-700.woff2",
-  "size": 9024,
-  "sha256": "fa5e72326681abee3a4952be582e1c2c2abb27932ef262610c078ce89541f919"
- },
- {
-  "path": "docs/nahhas/fonts/Tajawal-latin-400.woff2",
-  "size": 10256,
-  "sha256": "b081f7bf790678b56a2c0502651d6873cbabc09e78fe40655df15f918b1e369b"
- },
- {
-  "path": "docs/nahhas/fonts/Tajawal-latin-500.woff2",
-  "size": 9900,
-  "sha256": "9986de5db80ec050300f1cea25d651a5779ae62b91a39b5667ac23d0c7668cbb"
- },
- {
-  "path": "docs/nahhas/fonts/Tajawal-latin-700.woff2",
-  "size": 9996,
-  "sha256": "de8f431c146ab1feb612cb7ced0842ae5c4e2f12067d13db0badeca73977200b"
- },
- {
-  "path": "docs/nahhas/guides/server-install-guide-ar.pdf",
-  "size": 491655,
-  "sha256": "4d645b85b11d2e48ee2783b7bf36faf1e6f47bac49a0ce6cc4ddaf475a0f53c1"
- },
- {
-  "path": "docs/nahhas/guides/trial-week-plan-ar.pdf",
-  "size": 368532,
-  "sha256": "f6e4716e2a9fca05c79892aa2a017260023f50845296331a93d7ab3c7a90c378"
- },
- {
-  "path": "docs/nahhas/img/favicon.png",
-  "size": 2986,
-  "sha256": "a092de10e14cf962319402166bdaba4ec56d44b261cb48fe3640abd80ab32e9c"
- },
- {
-  "path": "docs/nahhas/img/gama-icon-180.png",
-  "size": 12435,
-  "sha256": "b848d23ae0ec04e40fad4041682881da9516d2a8f11f0149f34c1709d93ec78c"
- },
- {
-  "path": "docs/nahhas/img/gama-icon-32.png",
-  "size": 794,
-  "sha256": "db00a151cc982459a323c2228926258b09772a3f87ef82280181ec034ffb8747"
- },
- {
-  "path": "docs/nahhas/img/icon-192.png",
-  "size": 10494,
-  "sha256": "587fc72ddd3ba51f945e7f35ca9701a491f9acbe927eeefdaef0e3c822279d34"
- },
- {
-  "path": "docs/nahhas/img/icon-512.png",
-  "size": 45956,
-  "sha256": "cbac55bec14e4c2bdd5dc4f42f7bd4082a74f4ccdc47420958263dbbc2aacc8c"
- },
- {
-  "path": "docs/nahhas/img/logo.png",
-  "size": 72077,
-  "sha256": "5602014d124662aa83c58e4f287bb907d14b3fcbfb50b88b5eb05b9b730064e2"
- },
- {
-  "path": "docs/nahhas/img/nh-shield.png",
-  "size": 61256,
-  "sha256": "eeb9d0f54546a107161272c458cdfed02660b57176f0bf4c952cae08ed5367b4"
- }
-]''')
+           {
+            "path": "docs/nahhas/demo/docs/launch-plan-p1.png",
+            "size": 60064,
+            "sha256": "186649b16db1e6ec7b9335a345ff7fcf29cd796c21a035bd4e8ff9589803fb27"
+           },
+           {
+            "path": "docs/nahhas/demo/docs/launch-plan.pdf",
+            "size": 735016,
+            "sha256": "bf3e2507abdadf043cdd52a9b21402eb8834ae30f967b24273ee716cec6e69b4"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Almarai-arabic-400.woff2",
+            "size": 31672,
+            "sha256": "530903c9168cfc13d3ef363b71c042d5c887476c4454a91223309465ae89c87f"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Almarai-arabic-700.woff2",
+            "size": 32912,
+            "sha256": "006fba6fe32a900c60f154cc9e2e142bf075078dc97a94715dd9f1f5d4e4421e"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Almarai-arabic-800.woff2",
+            "size": 33328,
+            "sha256": "7acac6ae3ea4d4eeb7c9b636856c46274f5904e02caff83a545d75ebb9754faf"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Almarai-latin-400.woff2",
+            "size": 17468,
+            "sha256": "6f289856f002502ea9cc6aa85c2fd509f8aa6c3a17b5adf08f2ccc148cfeea4f"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Almarai-latin-700.woff2",
+            "size": 17392,
+            "sha256": "53706a39de7c9d9b74032b0af6549cf9809e3f98b343ea5b054a25e10b1c2e7a"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Almarai-latin-800.woff2",
+            "size": 19280,
+            "sha256": "7f9acc49f37d11319a44ecf80edb205f11cffddcb3013a0bbbc6af46dcf12b9c"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Cairo-arabic-400.woff2",
+            "size": 30896,
+            "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Cairo-arabic-600.woff2",
+            "size": 30896,
+            "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Cairo-arabic-700.woff2",
+            "size": 30896,
+            "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Cairo-latin-400.woff2",
+            "size": 33820,
+            "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Cairo-latin-600.woff2",
+            "size": 33820,
+            "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Cairo-latin-700.woff2",
+            "size": 33820,
+            "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/PlexArabic-arabic-400.woff2",
+            "size": 42848,
+            "sha256": "6010e7fd0dce5d527583951750728cbe3c895efbd16aa0f809ab8c824878c9d8"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/PlexArabic-arabic-500.woff2",
+            "size": 45296,
+            "sha256": "90aef64fea9794f232332e907d45810ab268d1a11721340025eba2a2cdb36d5c"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/PlexArabic-arabic-700.woff2",
+            "size": 44280,
+            "sha256": "04c730b4292731ccedadd5bd80756124364ae4923895145d9cd7b1f28e443de1"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/PlexArabic-latin-400.woff2",
+            "size": 19164,
+            "sha256": "9ed8dcb02e6c7246de4c120295fafa39a7bb73085f4951a4524a07dc911069f2"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/PlexArabic-latin-500.woff2",
+            "size": 20088,
+            "sha256": "be6a3b2e37f3ad67aa822a55ce356d28c416331c97530a1ec076c2118240ca2d"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/PlexArabic-latin-700.woff2",
+            "size": 19504,
+            "sha256": "ae2d59f91ecf9f7ed279e4a1fc1a9da8170fb0ce5b9152917a8f759033f5777c"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Tajawal-arabic-400.woff2",
+            "size": 8932,
+            "sha256": "6c9081fd00db08800850fa7d214593aa94992be5159e97557aa60197252cb95a"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Tajawal-arabic-500.woff2",
+            "size": 8940,
+            "sha256": "4255019c1cd986f7cda7869df69baf72730d61304ae14baba4acfeb13085da54"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Tajawal-arabic-700.woff2",
+            "size": 9024,
+            "sha256": "fa5e72326681abee3a4952be582e1c2c2abb27932ef262610c078ce89541f919"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Tajawal-latin-400.woff2",
+            "size": 10256,
+            "sha256": "b081f7bf790678b56a2c0502651d6873cbabc09e78fe40655df15f918b1e369b"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Tajawal-latin-500.woff2",
+            "size": 9900,
+            "sha256": "9986de5db80ec050300f1cea25d651a5779ae62b91a39b5667ac23d0c7668cbb"
+           },
+           {
+            "path": "docs/nahhas/demo/fonts/Tajawal-latin-700.woff2",
+            "size": 9996,
+            "sha256": "de8f431c146ab1feb612cb7ced0842ae5c4e2f12067d13db0badeca73977200b"
+           },
+           {
+            "path": "docs/nahhas/demo/guides/server-install-guide-ar.pdf",
+            "size": 491655,
+            "sha256": "4d645b85b11d2e48ee2783b7bf36faf1e6f47bac49a0ce6cc4ddaf475a0f53c1"
+           },
+           {
+            "path": "docs/nahhas/demo/guides/trial-week-plan-ar.pdf",
+            "size": 368532,
+            "sha256": "f6e4716e2a9fca05c79892aa2a017260023f50845296331a93d7ab3c7a90c378"
+           },
+           {
+            "path": "docs/nahhas/demo/img/favicon.png",
+            "size": 2986,
+            "sha256": "a092de10e14cf962319402166bdaba4ec56d44b261cb48fe3640abd80ab32e9c"
+           },
+           {
+            "path": "docs/nahhas/demo/img/gama-icon-180.png",
+            "size": 12435,
+            "sha256": "b848d23ae0ec04e40fad4041682881da9516d2a8f11f0149f34c1709d93ec78c"
+           },
+           {
+            "path": "docs/nahhas/demo/img/gama-icon-32.png",
+            "size": 794,
+            "sha256": "db00a151cc982459a323c2228926258b09772a3f87ef82280181ec034ffb8747"
+           },
+           {
+            "path": "docs/nahhas/demo/img/icon-192.png",
+            "size": 10494,
+            "sha256": "587fc72ddd3ba51f945e7f35ca9701a491f9acbe927eeefdaef0e3c822279d34"
+           },
+           {
+            "path": "docs/nahhas/demo/img/icon-512.png",
+            "size": 45956,
+            "sha256": "cbac55bec14e4c2bdd5dc4f42f7bd4082a74f4ccdc47420958263dbbc2aacc8c"
+           },
+           {
+            "path": "docs/nahhas/demo/img/logo.png",
+            "size": 72077,
+            "sha256": "5602014d124662aa83c58e4f287bb907d14b3fcbfb50b88b5eb05b9b730064e2"
+           },
+           {
+            "path": "docs/nahhas/demo/img/nh-shield.png",
+            "size": 61256,
+            "sha256": "eeb9d0f54546a107161272c458cdfed02660b57176f0bf4c952cae08ed5367b4"
+           },
+           {
+            "path": "docs/nahhas/docs/launch-plan-p1.png",
+            "size": 60064,
+            "sha256": "186649b16db1e6ec7b9335a345ff7fcf29cd796c21a035bd4e8ff9589803fb27"
+           },
+           {
+            "path": "docs/nahhas/docs/launch-plan.pdf",
+            "size": 735016,
+            "sha256": "bf3e2507abdadf043cdd52a9b21402eb8834ae30f967b24273ee716cec6e69b4"
+           },
+           {
+            "path": "docs/nahhas/fonts/Almarai-arabic-400.woff2",
+            "size": 31672,
+            "sha256": "530903c9168cfc13d3ef363b71c042d5c887476c4454a91223309465ae89c87f"
+           },
+           {
+            "path": "docs/nahhas/fonts/Almarai-arabic-700.woff2",
+            "size": 32912,
+            "sha256": "006fba6fe32a900c60f154cc9e2e142bf075078dc97a94715dd9f1f5d4e4421e"
+           },
+           {
+            "path": "docs/nahhas/fonts/Almarai-arabic-800.woff2",
+            "size": 33328,
+            "sha256": "7acac6ae3ea4d4eeb7c9b636856c46274f5904e02caff83a545d75ebb9754faf"
+           },
+           {
+            "path": "docs/nahhas/fonts/Almarai-latin-400.woff2",
+            "size": 17468,
+            "sha256": "6f289856f002502ea9cc6aa85c2fd509f8aa6c3a17b5adf08f2ccc148cfeea4f"
+           },
+           {
+            "path": "docs/nahhas/fonts/Almarai-latin-700.woff2",
+            "size": 17392,
+            "sha256": "53706a39de7c9d9b74032b0af6549cf9809e3f98b343ea5b054a25e10b1c2e7a"
+           },
+           {
+            "path": "docs/nahhas/fonts/Almarai-latin-800.woff2",
+            "size": 19280,
+            "sha256": "7f9acc49f37d11319a44ecf80edb205f11cffddcb3013a0bbbc6af46dcf12b9c"
+           },
+           {
+            "path": "docs/nahhas/fonts/Cairo-arabic-400.woff2",
+            "size": 30896,
+            "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
+           },
+           {
+            "path": "docs/nahhas/fonts/Cairo-arabic-600.woff2",
+            "size": 30896,
+            "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
+           },
+           {
+            "path": "docs/nahhas/fonts/Cairo-arabic-700.woff2",
+            "size": 30896,
+            "sha256": "748022f50c427456ad66031e855349be3448ee1f05a5f1eb59574ebe0c686749"
+           },
+           {
+            "path": "docs/nahhas/fonts/Cairo-latin-400.woff2",
+            "size": 33820,
+            "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
+           },
+           {
+            "path": "docs/nahhas/fonts/Cairo-latin-600.woff2",
+            "size": 33820,
+            "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
+           },
+           {
+            "path": "docs/nahhas/fonts/Cairo-latin-700.woff2",
+            "size": 33820,
+            "sha256": "82c13cbd1352d76e97c3d335caa912ae68fecdc3949a43cf8d149eb892384c1b"
+           },
+           {
+            "path": "docs/nahhas/fonts/PlexArabic-arabic-400.woff2",
+            "size": 42848,
+            "sha256": "6010e7fd0dce5d527583951750728cbe3c895efbd16aa0f809ab8c824878c9d8"
+           },
+           {
+            "path": "docs/nahhas/fonts/PlexArabic-arabic-500.woff2",
+            "size": 45296,
+            "sha256": "90aef64fea9794f232332e907d45810ab268d1a11721340025eba2a2cdb36d5c"
+           },
+           {
+            "path": "docs/nahhas/fonts/PlexArabic-arabic-700.woff2",
+            "size": 44280,
+            "sha256": "04c730b4292731ccedadd5bd80756124364ae4923895145d9cd7b1f28e443de1"
+           },
+           {
+            "path": "docs/nahhas/fonts/PlexArabic-latin-400.woff2",
+            "size": 19164,
+            "sha256": "9ed8dcb02e6c7246de4c120295fafa39a7bb73085f4951a4524a07dc911069f2"
+           },
+           {
+            "path": "docs/nahhas/fonts/PlexArabic-latin-500.woff2",
+            "size": 20088,
+            "sha256": "be6a3b2e37f3ad67aa822a55ce356d28c416331c97530a1ec076c2118240ca2d"
+           },
+           {
+            "path": "docs/nahhas/fonts/PlexArabic-latin-700.woff2",
+            "size": 19504,
+            "sha256": "ae2d59f91ecf9f7ed279e4a1fc1a9da8170fb0ce5b9152917a8f759033f5777c"
+           },
+           {
+            "path": "docs/nahhas/fonts/Tajawal-arabic-400.woff2",
+            "size": 8932,
+            "sha256": "6c9081fd00db08800850fa7d214593aa94992be5159e97557aa60197252cb95a"
+           },
+           {
+            "path": "docs/nahhas/fonts/Tajawal-arabic-500.woff2",
+            "size": 8940,
+            "sha256": "4255019c1cd986f7cda7869df69baf72730d61304ae14baba4acfeb13085da54"
+           },
+           {
+            "path": "docs/nahhas/fonts/Tajawal-arabic-700.woff2",
+            "size": 9024,
+            "sha256": "fa5e72326681abee3a4952be582e1c2c2abb27932ef262610c078ce89541f919"
+           },
+           {
+            "path": "docs/nahhas/fonts/Tajawal-latin-400.woff2",
+            "size": 10256,
+            "sha256": "b081f7bf790678b56a2c0502651d6873cbabc09e78fe40655df15f918b1e369b"
+           },
+           {
+            "path": "docs/nahhas/fonts/Tajawal-latin-500.woff2",
+            "size": 9900,
+            "sha256": "9986de5db80ec050300f1cea25d651a5779ae62b91a39b5667ac23d0c7668cbb"
+           },
+           {
+            "path": "docs/nahhas/fonts/Tajawal-latin-700.woff2",
+            "size": 9996,
+            "sha256": "de8f431c146ab1feb612cb7ced0842ae5c4e2f12067d13db0badeca73977200b"
+           },
+           {
+            "path": "docs/nahhas/guides/server-install-guide-ar.pdf",
+            "size": 491655,
+            "sha256": "4d645b85b11d2e48ee2783b7bf36faf1e6f47bac49a0ce6cc4ddaf475a0f53c1"
+           },
+           {
+            "path": "docs/nahhas/guides/trial-week-plan-ar.pdf",
+            "size": 368532,
+            "sha256": "f6e4716e2a9fca05c79892aa2a017260023f50845296331a93d7ab3c7a90c378"
+           },
+           {
+            "path": "docs/nahhas/img/favicon.png",
+            "size": 2986,
+            "sha256": "a092de10e14cf962319402166bdaba4ec56d44b261cb48fe3640abd80ab32e9c"
+           },
+           {
+            "path": "docs/nahhas/img/gama-icon-180.png",
+            "size": 12435,
+            "sha256": "b848d23ae0ec04e40fad4041682881da9516d2a8f11f0149f34c1709d93ec78c"
+           },
+           {
+            "path": "docs/nahhas/img/gama-icon-32.png",
+            "size": 794,
+            "sha256": "db00a151cc982459a323c2228926258b09772a3f87ef82280181ec034ffb8747"
+           },
+           {
+            "path": "docs/nahhas/img/icon-192.png",
+            "size": 10494,
+            "sha256": "587fc72ddd3ba51f945e7f35ca9701a491f9acbe927eeefdaef0e3c822279d34"
+           },
+           {
+            "path": "docs/nahhas/img/icon-512.png",
+            "size": 45956,
+            "sha256": "cbac55bec14e4c2bdd5dc4f42f7bd4082a74f4ccdc47420958263dbbc2aacc8c"
+           },
+           {
+            "path": "docs/nahhas/img/logo.png",
+            "size": 72077,
+            "sha256": "5602014d124662aa83c58e4f287bb907d14b3fcbfb50b88b5eb05b9b730064e2"
+           },
+           {
+            "path": "docs/nahhas/img/nh-shield.png",
+            "size": 61256,
+            "sha256": "eeb9d0f54546a107161272c458cdfed02660b57176f0bf4c952cae08ed5367b4"
+           }
+          ]''')
           MAGIC = {".woff2": b"wOF2", ".png": b"\x89PNG", ".pdf": b"%PDF"}
           assert len(MANIFEST) == 70, len(MANIFEST)
           assert len({m["path"] for m in MANIFEST}) == 70
