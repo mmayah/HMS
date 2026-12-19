@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.230';
+const APP_VER='0.36.232';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -9267,6 +9267,18 @@ window.qkRun=q=>{
     go:'er-'+c.id,ic:'🚑'}));
  }
  const all=exactRows.concat(rows,scRows,recRows.slice(0,16));
+ /* 0.36.232: بحث السيرفر المقسّم — مريض قديم مش محمّل على الجهاز يتلاقى من غير تحميل الكل */
+ if(t.length>=2&&window.NH&&NH.list&&NH.lazy&&NH.lazy().indexOf('patients')>=0){
+  const _tok=(window.__qkTok=(window.__qkTok||0)+1);
+  NH.list('patients',{q:qd.trim(),size:8}).then(r=>{
+   if(window.__qkTok!==_tok||!document.getElementById('qk-r'))return;
+   const have=new Set(all.map(x=>x.go));
+   const extra=((r&&r.rows)||[]).filter(p=>!p.deleted&&!have.has('patient-'+p.id))
+    .map(p=>'<div class=qk-row onclick="qkClose();go(\'patient-'+p.id+'\')"><span class=qk-ic>👤</span>'
+     +'<span class=qk-t>'+esc(p.name||'')+'</span><span class=qk-s>ملف '+esc(String(p.no||''))+(p.phone?' · '+esc(p.phone):'')+' · من السيرفر</span></div>').join('');
+   if(extra)out.insertAdjacentHTML('beforeend',extra);
+  }).catch(()=>{});
+ }
  out.innerHTML=all.length?(scRows.length?'<div class=qk-row style="cursor:default"><span class=qk-s>'+scRows.length+' شاشة</span></div>':'')
   +all.map(r=>'<div class=qk-row onclick="qkClose();go(\''+r.go+'\')"><span class=qk-ic>'+r.ic+'</span>'
   +'<span class=qk-t>'+esc(r.t)+'</span><span class=qk-s>'+esc(r.s)+'</span></div>').join('')
@@ -9343,6 +9355,38 @@ function nhOvOpen(){try{if(document.querySelector('.swal2-container'))return 'sw
  return document.body.classList.contains('drawer-open')?'drawer':''}
 function nhCloseOv(){try{if(document.querySelector('.swal2-container')&&window.Swal&&Swal.close){Swal.close();return}}catch(e){}
  try{if(window.drClose)drClose()}catch(e){}}
+/* 0.36.232: كل صفحة تحمّل مجموعاتها الثقيلة عند فتحها بس — الدخول والرئيسية من غير تاريخ */
+const PAGE_COLLS={patients:['patients'],queue:['appts','patients'],reception:['appts','patients','invoices','pays'],
+ inpatient:['admissions','patients','orders','rxs','charges'],board:['admissions','patients'],
+ nursing:['admissions','patients','orders','rxs','charges'],er:['er','patients','invoices','charges'],
+ or:['surgeries','patients','admissions'],orders:['orders','patients'],lab:['orders','patients'],rad:['orders','patients'],
+ pharmacy:['rxs','patients','invoices','moves'],stock:['moves'],materials:['moves','expenses'],
+ invoices:['invoices','pays','patients','charges'],accounts:['invoices','pays','expenses','claims','charges','moves'],
+ reports:['invoices','pays','expenses','claims','charges','patients','appts','moves','admissions','orders'],
+ kpi:['invoices','pays','expenses','appts','admissions','orders','er','surgeries'],
+ insurance:['invoices','claims','patients'],claims:['claims','invoices','patients'],
+ hr:['att'],payroll:['att','attPunch'],att:['att','attPunch'],attimp:['att','attPunch'],
+ journey:['appts','er','orders','rxs','invoices','admissions','patients'],
+ alerts:['invoices','orders','er','admissions','claims','moves','patients'],
+ wacenter:['appts','orders','rxs','patients','invoices'],shiftclose:['invoices','pays','appts','admissions','er'],
+ reorder:['moves'],scan:['patients','rxs','admissions'],incubators:['admissions','patients'],
+ quality:['orders'],activity:['audit'],einvoice:['eiDocs','invoices'],banks:['pays','expenses'],
+ suppliers:['expenses','moves'],assets:['expenses'],maintenance:[],calibration:[],bloodbank:['patients','surgeries'],
+ cssd:[],mods:[],settings:[],devset:[],today:[],chat:[],helpcenter:[]};
+function lazyNeed(r){
+ try{
+  if(!window.NH||!NH.lazy||!NH.ensure)return [];
+  const lazy=NH.lazy();if(!lazy.length)return [];
+  let need;
+  if(/^(patient-|patacc-|med-|band-|chg-)/.test(r))need=['patients','invoices','pays','appts','orders','rxs','charges','admissions','surgeries','er'];
+  else if(/^inv-/.test(r))need=['invoices','pays','patients','charges'];
+  else if(/^(rx-|rxnew-)/.test(r))need=['rxs','patients','invoices','moves'];
+  else if(/^(lab-|order-)/.test(r))need=['orders','patients','invoices','charges'];
+  else if(r.indexOf('g-')===0)need=[];
+  else if(PAGE_COLLS[pageOf(r)])need=PAGE_COLLS[pageOf(r)];
+  else need=lazy.slice();   /* صفحة مش مربوطة: الصحّة قبل السرعة */
+  return need.filter(c=>lazy.indexOf(c)>=0);
+ }catch(e){return []}}
 function go(r){if(PD){const _pp=String(PD.pid);PD=null;
  /* 0.36.147: أي إجراء اتعمل من درج ملف المريض يرجّع لنفس الملف */
  if(/^(patacc|patient|or|adm|inv|prepay|rx|chg)-/.test(String(r))||['inpatient','or','queue','invoices','orders','pharmacy'].indexOf(String(r))>=0)r='patient-'+_pp;}
@@ -9350,7 +9394,14 @@ function go(r){if(PD){const _pp=String(PD.pid);PD=null;
   if(!modPageOn(_pp2)&&(_uu.role==='admin'||_uu.role==='dev')){toast('الوحدة دي مقفولة — افتحها من الإعدادات ← الوحدات الاختيارية');try{go('mods')}catch(e){}return}
   toast('ليست لديك صلاحية لك بالصفحة دي');r=homePage()}route=r;
  try{if(r==='today'||r.indexOf('g-')===0||TABS[r])localStorage.setItem('hms.route',r)}catch(e){}
- if(!nhPop)nhPush(r);render();window.scrollTo(0,0)}
+ if(!nhPop)nhPush(r);
+ const _need=lazyNeed(r);
+ if(_need.length){
+  const _app=document.getElementById('app');
+  if(_app)_app.innerHTML='<div class="gate"><h2>🏥 بيحمّل بيانات الصفحة…</h2><p class="hint">شريط التقدم فوق بيوريك النسبة — باقي البرنامج شغال عادي.</p></div>';
+  NH.ensure(_need).then(()=>{if(route===r)render()});
+  window.scrollTo(0,0);return}
+ render();window.scrollTo(0,0)}
 window.addEventListener('popstate',function(ev){
  if(!curUser())return;
  if(nhOvOpen()){nhCloseOv();nhPush(route);return}
@@ -9821,12 +9872,14 @@ function VToday(){const s=store(),t=TODAY(),u=curUser();
  const invToday=s.invoices.filter(v=>invLive(v)&&v.date===t);
  const sales=invToday.reduce((x,v)=>x+invTotal(v),0);
  const _cfT=cashIn(s,t),coll=_cfT.net;
- const credit=insDue(s);
+ const credit=(window.__NH_KPIS&&window.__NH_KPIS.date===t)?window.__NH_KPIS.compDue:insDue(s);
  const _ex=expSplit(s,e=>e.date===t),exp=_ex.cash,expCredit=_ex.credit;
- const dues=patDues(s);
- const low=s.items.filter(i=>stockAvail(s,i.id)<=(+i.min||0));
+ const _K=(window.__NH_KPIS&&window.__NH_KPIS.date===t)?window.__NH_KPIS:null;
+ const dues=_K?_K.dues:patDues(s);
+ const _movesLazy=!!(window.NH&&NH.lazy&&NH.lazy().indexOf('moves')>=0);
+ const low=_movesLazy?[]:s.items.filter(i=>stockAvail(s,i.id)<=(+i.min||0));
  /* 0.36.140: أصناف قربت تنتهي (٩٠ يوم) — FEFO */
- const _expSoon=(s.moves||[]).filter(m=>m.exp&&String(m.type||'in')==='in'&&String(m.exp)>=TODAY()&&String(m.exp)<=addDays(TODAY(),90))
+ const _expSoon=(_movesLazy?[]:(s.moves||[])).filter(m=>m.exp&&String(m.type||'in')==='in'&&String(m.exp)>=TODAY()&&String(m.exp)<=addDays(TODAY(),90))
   .map(m=>({item:(s.items||[]).find(x=>+x.id===+m.item)||{},exp:String(m.exp),qty:+m.qty||0,batch:String(m.batch||'')}))
   .filter(x=>x.item.id);
  let h='<div class=wlcm>🏥 أهلاً '+esc(u.name||u.u)+' <small>· '+fdate(t)+'</small></div>';
@@ -9844,7 +9897,7 @@ function VToday(){const s=store(),t=TODAY(),u=curUser();
     +(expCredit?'<small class=hint>+ مشتريات آجلة '+num(expCredit)+' ج</small>':'')+'</div>'
    +'<div class=card><small>صافي حركة الدرج</small>'+scTag('اليوم')+'<b>'+num(coll-exp)+' <small>ج</small></b><small class=hint>تحصيل الدرج ناقص مصاريف الدرج</small></div>'
    +'<div class=card><small>مستحق على المرضى</small>'+scTag('الإجمالي')+'<b>'+num(dues)+' <small>ج</small></b></div>'
-   +'<div class=card><small>غير مفوتر (خدمات على الحساب)</small><b>'+num(unbilledOf(s))+' <small>ج</small></b><small class=hint>لسه ما اتعملهاش فاتورة</small></div>'
+   +'<div class=card><small>غير مفوتر (خدمات على الحساب)</small><b>'+num(_K?_K.unbilled:unbilledOf(s))+' <small>ج</small></b><small class=hint>لسه ما اتعملهاش فاتورة</small></div>'
    +'<div class=card><small>مستحق على الشركات/التأمين</small>'+scTag('الإجمالي')+'<b>'+num(credit)+' <small>ج</small></b></div>';
  } else {
   if(canPage('nursing')){
