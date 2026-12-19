@@ -170,7 +170,7 @@ if (process.argv.includes('--zip')) {
   const stage = path.join(dist, 'El-Nahas-Server');
   fs.rmSync(dist, { recursive: true, force: true });
   fs.mkdirSync(stage, { recursive: true });
-  for (const f of ['server.js', 'cloud.js', 'dpapi.js', 'mail.js', 'bk.js', 'bkkey.js', 'site-public.js', 'updater.js', 'apply-update.js', 'rollback.js', 'rollback-now.js', 'product.json', 'service.js', 'setup.js', 'wintask.js', 'package.json', 'start.cmd', 'diagnose.cmd', 'network-setup.cmd', 'check.cmd', 'rollback.cmd', 'create-dev-account.cmd', 'gen-cert.js', 'README-AR.txt', 'TEST-3-DEVICES-AR.txt', 'دليل-التشغيل-الحقيقي.md']) {
+  for (const f of ['server.js', 'cloud.js', 'dpapi.js', 'mail.js', 'bk.js', 'bkkey.js', 'site-public.js', 'updater.js', 'apply-update.js', 'rollback.js', 'rollback-now.js', 'product.json', 'service.js', 'setup.js', 'wintask.js', 'package.json', 'start.cmd', 'stop.cmd', 'restart.cmd', 'enable-autostart.cmd', 'run-hidden.vbs', 'install-autostart.js', 'diagnose.cmd', 'network-setup.cmd', 'check.cmd', 'rollback.cmd', 'create-dev-account.cmd', 'gen-cert.js', 'README-AR.txt', 'TEST-3-DEVICES-AR.txt', 'دليل-التشغيل-الحقيقي.md']) {
     if (!fs.existsSync(path.join(HERE, f))) continue;
     let t = fs.readFileSync(path.join(HERE, f), 'utf8').replace(/\r\n/g, '\n');
     if (f.endsWith('.cmd')) t = t.replace(/\n/g, '\r\n');          // ويندوز بيحب CRLF في الدوس

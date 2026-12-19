@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1';
-const APP_VER='0.36.216';
+const APP_VER='0.36.217';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -16580,8 +16580,13 @@ window.updCheck=async()=>{
  if(!r||r.ok===false){
   /* 0.36.92: رسالة مفهومة بدل كود HTTP في وش المستخدم — التفاصيل تحت */
   const _raw=String((r&&(r.error||r.detail))||'');
-  const _busy=/40[13]|rate|limit|403|401/i.test(_raw);
-  const _msg=_busy?'خدمة التحديث مشغولة الآن — استنى دقيقة وجرّب تاني.':'تعذّر التحقق من التحديث الآن — اتأكد من الإنترنت وجرّب تاني.';
+  const _busy=/rate|limit|403|401/i.test(_raw);
+  const _none=/مفيش إصدارات|no releases|HTTP 404/i.test(_raw);
+  const _net=/timeout|ENOTFOUND|ECONN|EAI_AGAIN|fetch failed|network|تعذّر الاتصال/i.test(_raw);
+  const _msg=_none?'لسه مفيش إصدار منشور للتحديث على GitHub — أول ما يتنشر إصدار هيظهر هنا. الإنترنت عندك شغال، المشكلة مش من عندك.'
+   :_busy?'خدمة التحديث مشغولة الآن — استنى دقيقة وجرّب تاني.'
+   :_net?'تعذّر الوصول لخدمة التحديث — اتأكد من الإنترنت على جهاز السيرفر وجرّب تاني.'
+   :'تعذّر التحقق من التحديث الآن — التفاصيل تحت.';
   box.innerHTML='<div class=warnbox>'+esc(_msg)+(_raw?'<div class=hint style="margin-top:4px">التفاصيل: <span dir=ltr>'+esc(_raw)+'</span></div>':'')+'</div>'
   +'<button class="add sm grey" onclick="updCheck()">جرّب تاني</button>';return}
  _updInfo=r;
