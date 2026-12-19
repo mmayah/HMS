@@ -50,6 +50,19 @@ const PORT0 = +(PORT_ARG || process.env.PORT || 8080);
 const OPEN_BROWSER = !process.argv.includes('--no-open');
 
 fs.mkdirSync(DATA, { recursive: true });
+/* HMS identity: بصمة ثابتة لنسخة البيانات دي — بتفرّق سيرفر HMS الجديد
+   عن أي سيرفر قديم (salesflow) شغال على نفس البورت، وعن نسخة HMS تانية
+   في مجلد تاني. إعادة الاستخدام بتحصل بس لو البصمة دي مطابقة. */
+const INSTANCE_ID = (() => {
+  const f = path.join(DATA, 'instance-id.txt');
+  try {
+    const v = fs.readFileSync(f, 'utf8').trim();
+    if (/^[a-f0-9-]{16,64}$/i.test(v)) return v;
+  } catch (_) { }
+  const v = crypto.randomUUID();
+  try { fs.writeFileSync(f, v + '\n', 'utf8'); } catch (_) { }
+  return v;
+})();
 /* HMS audit fix: log + bkkey defined before auto-restore/DB-open — both were TDZ
    references there (log in the DB-open catch crashed the crash-recovery path itself,
    and bkkey in AUTORESTORE silently skipped every encrypted backup candidate). */
@@ -2167,7 +2180,7 @@ async function handleApi(req, res, url) {
     const _nousers = hospUsersCount() === 0;
     const _canSee = (_ha && isAdmin(_ha.u)) || (_nousers && isLoopback(req));
     const _w = DB_WARN ? (_canSee ? DB_WARN : { kind: (DB_WARN.kind || 'db'), msg: 'قاعدة البيانات غير جاهزة — اتصل بالمدير' }) : null;
-    return send(res, 200, { app: 'nahhas-server', ver: APP_VER, setup: _nousers, users: hospUsersCount(), devSetup: (isLoopback(req) && devUsersCount() === 0), dbWarn: _w, dbLocked: !!DB_WARN, time: nowISO() });
+    return send(res, 200, { app: 'nahhas-server', hms: true, instance: isLoopback(req) ? INSTANCE_ID : undefined, ver: APP_VER, setup: _nousers, users: hospUsersCount(), devSetup: (isLoopback(req) && devUsersCount() === 0), dbWarn: _w, dbLocked: !!DB_WARN, time: nowISO() });
   }
 
   /* 0.36.96: إنشاء حساب المطور من الواجهة — loopback بس، ومرة واحدة في العمر */
@@ -3991,16 +4004,28 @@ server.on('listening', () => {
         'افتح من أي جهاز في نفس الشبكة:\n' + (urls.length ? urls.join('\n') : '(مفيش عنوان شبكة)') +
         '\n\nعلى نفس الجهاز: ' + SCHEME + '://localhost:' + port + '\n', 'utf8');
     } catch (_) {}
-    if (OPEN_BROWSER && process.platform === 'win32') {
-      try { require('child_process').spawn('cmd', ['/c', 'start', '', SCHEME + '://localhost:' + port], { detached: true, stdio: 'ignore' }).unref(); } catch (_) {}
-    }
+    openBrowser(SCHEME + '://localhost:' + port + '/');
     const t = setInterval(() => {
       try { st('DELETE FROM sessions WHERE exp < ?').run(Date.now()); } catch (_) {}
     }, 3600 * 1000);
     t.unref();
 });
 
-/* 0.36.188: البورت اللي عليه نسخة من نفس البرنامج — نستخدمه بدل ما نشغّل نسخة تانية على بورت تاني */
+/* فتح المتصفح على عنوان السيرفر الفعلي عند البدء (زي السلوك القديم)،
+   إلا مع --no-open (الخدمة/التشغيل التلقائي). */
+function openBrowser(url) {
+  if (!OPEN_BROWSER) return;
+  try {
+    const cp = require('child_process');
+    if (process.platform === 'win32') cp.spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+    else if (process.platform === 'darwin') cp.spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    else cp.spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+  } catch (_) { }
+}
+/* البورت اللي عليه نسخة HMS دي نفسها (نفس مجلد البيانات) — نستخدمها
+   بدل ما نشغّل نسخة تانية. أي حاجة تانية، بما فيها سيرفر salesflow
+   القديم اللي بيرد على /api/hello من غير علامة hms وبصمة النسخة،
+   تعتبر برنامج تاني وبيحصل انتقال تلقائي لبورت بديل. */
 function sameProductOn(port, cb) {
   /* 0.36.188: الرد مرة واحدة بس — timeout و error ممكن يضربوا الاتنين فيتادى start() مرتين (ERR_SERVER_ALREADY_LISTEN) */
   let done = false;
@@ -4009,7 +4034,7 @@ function sameProductOn(port, cb) {
     const req = (USE_HTTPS ? https : http).get({ host: '127.0.0.1', port: port, path: '/api/hello', timeout: 1200, rejectUnauthorized: false }, res => {
       let b = ''; res.setEncoding('utf8');
       res.on('data', d => { b += d; if (b.length > 4000) req.destroy(); });
-      res.on('end', () => { try { const j = JSON.parse(b); once(!!(j && (j.app === 'nahhas-server' || j.product === 'nahhas' || (j.ok && j.ver)))); } catch (e) { once(false); } });
+      res.on('end', () => { try { const j = JSON.parse(b); once(!!(j && j.hms === true && j.instance && j.instance === INSTANCE_ID)); } catch (e) { once(false); } });
     });
     req.on('timeout', () => { req.destroy(); once(false); });
     req.on('error', () => once(false));
@@ -4031,15 +4056,16 @@ function start(port, queue) {
     if (e.code === 'EADDRINUSE') {
       return sameProductOn(port, mine => {
         if (mine) {
-          log('برنامج المستشفى شغال بالفعل على البورت', port, '— هستخدمه ومش هشغّل نسخة تانية');
+          log('HMS server already running on port', port, '- reusing it, no second copy');
+          const u = SCHEME + '://localhost:' + port + '/';
           try {
-            const u = SCHEME + '://localhost:' + port + '/';
             fs.writeFileSync(path.join(DATA, 'server-url.json'), JSON.stringify({ port: port, url: u, reuse: true, at: nowISO() }, null, 2), 'utf8');
             try { fs.writeFileSync(path.join(ROOT, 'server-url.txt'), u, 'utf8'); } catch (_) {}
             const _cd2 = path.join(ROOT, 'client');
             try { if (fs.existsSync(_cd2)) fs.writeFileSync(path.join(_cd2, 'server-url.txt'), u, 'utf8'); } catch (_) {}
           } catch (_) {}
-          console.log('\n  البرنامج شغال بالفعل: ' + SCHEME + '://localhost:' + port + '/\n');
+          console.log('\n  HMS server is already running: ' + u + '\n');
+          openBrowser(u);
           process.exit(0);
         }
         const next = queue.find(p => p !== port);
