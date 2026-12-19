@@ -6,7 +6,7 @@
   --brand:#14213d; --brand-2:#27407a; --accent:#fca311; --accent-ink:#14213d;
   --bg:#eef1f7; --surface:#ffffff; --surface-2:#f6f8fc;
   --text:#1c2333; --muted:#5a6478; --line:#d5dbe8;
-  --ok:#2a9d8f; --bad:#e63946;
+  --ok:#177e70; --bad:#c81e2b;
   --fs:15; --font:'Cairo',system-ui,'Segoe UI',Tahoma,Arial,sans-serif;
   --r:14px; --r-sm:10px; --gap:12px;
   --shadow:0 1px 4px rgba(15,27,51,.08);
@@ -71,7 +71,7 @@ footer{text-align:center;padding:16px}footer .x{color:var(--muted)}
 .tag{display:inline-block;background:var(--ok);color:#fff;border-radius:999px;padding:1px 9px;font-size:.72rem;vertical-align:middle}
 .tag.off{background:var(--bad)}
 .clsb{display:inline-block;min-width:20px;text-align:center;border-radius:6px;font-weight:700;font-size:.75rem;padding:1px 5px;color:#fff}
-.clsA{background:#1a7f37}.clsB{background:#b57900}.clsC{background:#777}
+.clsA{background:#1a7f37}.clsB{background:#8a5a00}.clsC{background:#777}
 
 /* ===== الفورم والأزرار ===== */
 form{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;background:var(--surface);padding:12px;border-radius:var(--r);box-shadow:var(--shadow)}
@@ -84,7 +84,7 @@ button.add,a.add{background:var(--brand);color:#fff;cursor:pointer;border:0;bord
   transition:transform .1s,filter .18s,box-shadow .18s;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button.add:hover,a.add:hover{filter:brightness(1.12);box-shadow:var(--shadow-lg)}
 button.add:active{transform:scale(.97)}
-button.add.sm,a.add.sm{min-height:36px;padding:6px 12px;font-size:.85rem}
+button.add.sm,a.add.sm{min-height:40px;padding:6px 12px;font-size:.85rem}
 button.add.grey,a.add.grey{background:var(--btn2)}
 button.add.accent{background:var(--accent);color:var(--accent-ink)}
 button[disabled]{opacity:.45;cursor:not-allowed}
