@@ -193,6 +193,15 @@ try {
 }
 db.exec(`CREATE TABLE IF NOT EXISTS rec(coll TEXT NOT NULL,id INTEGER NOT NULL,json TEXT NOT NULL,PRIMARY KEY(coll,id))`);
 db.exec(`CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL)`);
+/* 0.36.235 phase-2: expression indexes so paginated list/search/agg queries
+   stay fast as history grows (browser never holds heavy collections). */
+for (const _ix of [
+  "CREATE INDEX IF NOT EXISTS rec_date ON rec(coll, substr(COALESCE(json_extract(json,'$.date'),''),1,10), id)",
+  "CREATE INDEX IF NOT EXISTS rec_status ON rec(coll, json_extract(json,'$.status'), id)",
+  "CREATE INDEX IF NOT EXISTS rec_patient ON rec(coll, CAST(json_extract(json,'$.patient') AS INTEGER), id)",
+  "CREATE INDEX IF NOT EXISTS rec_invoice ON rec(coll, CAST(json_extract(json,'$.invoice') AS INTEGER), id)",
+  "CREATE INDEX IF NOT EXISTS rec_emp ON rec(coll, CAST(json_extract(json,'$.emp') AS INTEGER), id)",
+]) { try { db.exec(_ix); } catch (_) {} }
 /* 0.36.143: عدّاد ترقيم المستندات — ذري لكل (نوع، سنة) عشان ١٤ جهاز ما يطلعوش نفس الرقم */
 db.exec(`CREATE TABLE IF NOT EXISTS docno(code TEXT NOT NULL,year INTEGER NOT NULL,last INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(code,year))`);
 db.exec(`CREATE TABLE IF NOT EXISTS users(u TEXT PRIMARY KEY COLLATE NOCASE,json TEXT NOT NULL)`);
@@ -1943,12 +1952,21 @@ function filteredStateJson(u, scope) {
 /* ===== 0.36.232 stability: server-side paginated lists + home aggregates.
    Heavy history no longer ships to the browser at login. Screens keep working
    through lazy per-collection load; search/list/KPIs come from here. ===== */
-const LIST_COLLS = ['patients', 'invoices', 'appts', 'orders', 'rxs', 'admissions', 'er', 'surgeries', 'pays', 'moves', 'expenses', 'claims', 'charges', 'att', 'audit'];
+const LIST_COLLS = ['patients', 'invoices', 'appts', 'orders', 'rxs', 'admissions', 'er', 'surgeries', 'pays', 'moves', 'expenses', 'claims', 'charges', 'att', 'attPunch', 'eiDocs', 'audit'];
 const LIST_SEARCH = {
   patients: ['name', 'phone', 'no', 'nid'], invoices: ['no', 'patientName'], appts: ['no'],
-  orders: ['no'], rxs: ['no'], admissions: ['no'], er: ['no'], surgeries: ['no'],
-  pays: ['no'], moves: ['itemName'], expenses: ['desc', 'no'], claims: ['no'], charges: ['name'], att: [], audit: ['detail', 'u']
+  orders: ['no', 'patientName'], rxs: ['no', 'patientName'], admissions: ['no'], er: ['no'], surgeries: ['no'],
+  pays: ['no'], moves: ['itemName', 'item', 'desc'], expenses: ['desc', 'no'], claims: ['no'], charges: ['name', 'desc'], att: [], attPunch: [], eiDocs: ['no'], audit: ['detail', 'u']
 };
+let _patIdxCache = { ver: -1, rows: [] };
+function patientIndex() {
+  const ver = getVer();
+  if (_patIdxCache.ver === ver) return _patIdxCache.rows;
+  const rows = st("SELECT id,json_extract(json,'$.name') n,json_extract(json,'$.phone') ph,json_extract(json,'$.no') no FROM rec WHERE coll='patients'").all()
+    .map(r => ({ id: +r.id, n: normQ(r.n), ph: normQ(r.ph), no: normQ(r.no) }));
+  _patIdxCache = { ver, rows };
+  return rows;
+}
 const normQ = s => String(s == null ? '' : s).toLowerCase()
   .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
   .replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
@@ -1967,23 +1985,51 @@ function listQuery(u, url) {
   const status = String(url.searchParams.get('status') || '');
   const patient = url.searchParams.get('patient');
   const where = ['coll=?'], args = [coll];
+  if (url.searchParams.get('includeDeleted') !== '1')
+    where.push("COALESCE(json_extract(json,'$.deleted'),0)=0");
+  if (u && u.role === 'doctor' && coll === 'patients') {
+    if (!(+u.docId > 0)) return { code: 200, body: { ok: true, coll, total: 0, page: 1, size: 0, rows: [] } };
+    where.push("id IN (SELECT CAST(json_extract(json,'$.patient') AS INTEGER) FROM rec WHERE coll='appts' AND CAST(json_extract(json,'$.doctor') AS INTEGER)=?)");
+    args.push(+u.docId);
+  }
   if (/^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push("substr(COALESCE(json_extract(json,'$.date'),''),1,10)>=?"); args.push(from); }
   if (/^\d{4}-\d{2}-\d{2}$/.test(to)) { where.push("substr(COALESCE(json_extract(json,'$.date'),''),1,10)<=?"); args.push(to); }
   if (status) { where.push("COALESCE(json_extract(json,'$.status'),'')=?"); args.push(status); }
   if (patient != null && patient !== '' && Number.isFinite(+patient)) { where.push("CAST(json_extract(json,'$.patient') AS INTEGER)=?"); args.push(+patient); }
+  for (const f of ['gov', 'markaz', 'clinic', 'doctor', 'emp', 'invoice', 'item', 'kind', 'type']) {
+    const v = url.searchParams.get(f);
+    if (v != null && v !== '') { where.push("CAST(json_extract(json,'$." + f + "') AS TEXT)=?"); args.push(String(v)); }
+  }
+  const sort = String(url.searchParams.get('sort') || 'date_desc');
+  const ORDER = sort === 'date_asc' ? "substr(COALESCE(json_extract(json,'$.date'),''),1,10) ASC, id ASC"
+    : sort === 'id_asc' ? 'id ASC' : sort === 'id_desc' ? 'id DESC'
+    : sort === 'name' ? "COALESCE(json_extract(json,'$.name'),'') ASC, id ASC"
+    : "substr(COALESCE(json_extract(json,'$.date'),''),1,10) DESC, id DESC";
   const W = where.join(' AND ');
   let ids, total;
   if (q) {
+    /* SQL-side search: no candidate scan in JS. Patient-name hits come from
+       the cached normalized patient index as an IN list. */
     const fields = LIST_SEARCH[coll] || [];
-    const sel = fields.map((f, i) => "json_extract(json,'$." + f + "') f" + i).join(',');
-    const cand = st('SELECT id' + (sel ? ',' + sel : '') + ",substr(COALESCE(json_extract(json,'$.date'),''),1,10) d FROM rec WHERE " + W).all(...args);
-    const hit = cand.filter(r => String(r.id) === q || fields.some((f, i) => normQ(r['f' + i]).includes(q)));
-    hit.sort((a, b) => String(b.d).localeCompare(String(a.d)) || (+b.id - +a.id));
-    total = hit.length;
-    ids = hit.slice((page - 1) * size, page * size).map(r => +r.id);
+    const ors = ['CAST(id AS TEXT)=?'], oargs = [q];
+    for (const f of fields) { ors.push("CAST(json_extract(json,'$." + f + "') AS TEXT) LIKE ?"); oargs.push('%' + q + '%'); }
+    if (['invoices', 'appts', 'orders', 'rxs', 'admissions', 'er', 'surgeries', 'charges', 'patients'].includes(coll) && canColl(u, 'patients')) {
+      const patIds = [];
+      for (const r of patientIndex()) if (r.n.includes(q) || r.ph.includes(q) || r.no === q) patIds.push(r.id);
+      if (patIds.length) {
+        const idsIn = patIds.slice(0, 3000);
+        ors.push((coll === 'patients' ? 'id' : "CAST(json_extract(json,'$.patient') AS INTEGER)")
+          + ' IN (' + idsIn.map(() => '?').join(',') + ')');
+        oargs.push(...idsIn);
+      }
+    }
+    const WQ = W + ' AND (' + ors.join(' OR ') + ')';
+    total = st('SELECT COUNT(*) n FROM rec WHERE ' + WQ).get(...args, ...oargs).n;
+    ids = st('SELECT id FROM rec WHERE ' + WQ + ' ORDER BY ' + ORDER + ' LIMIT ? OFFSET ?')
+      .all(...args, ...oargs, size, (page - 1) * size).map(r => +r.id);
   } else {
     total = st('SELECT COUNT(*) n FROM rec WHERE ' + W).get(...args).n;
-    ids = st("SELECT id FROM rec WHERE " + W + " ORDER BY substr(COALESCE(json_extract(json,'$.date'),''),1,10) DESC, id DESC LIMIT ? OFFSET ?")
+    ids = st("SELECT id FROM rec WHERE " + W + " ORDER BY " + ORDER + " LIMIT ? OFFSET ?")
       .all(...args, size, (page - 1) * size).map(r => +r.id);
   }
   const rows = [];
@@ -1996,7 +2042,74 @@ function listQuery(u, url) {
       if (row !== null) rows.push(row);
     }
   }
-  return { code: 200, body: { ok: true, coll, total, page, size, pages: Math.max(1, Math.ceil(total / size)), rows } };
+  const body = { ok: true, coll, total, page, size, pages: Math.max(1, Math.ceil(total / size)), rows };
+  if (url.searchParams.get('agg') === '1' && coll === 'invoices') body.agg = invoiceAgg(u, W, args);
+  if (url.searchParams.get('agg') === '1') body.counts = { total };
+  return { code: 200, body };
+}
+/* Invoice totals over the FILTERED set, computed on the server — the browser
+   only ever receives one page of rows plus these numbers. */
+let _payIdxCache = { ver: -1, map: null };
+function payByInvoice() {
+  const ver = getVer();
+  if (_payIdxCache.ver === ver && _payIdxCache.map) return _payIdxCache.map;
+  const map = new Map();
+  for (const r of st("SELECT CAST(json_extract(json,'$.invoice') AS INTEGER) inv, SUM(CAST(json_extract(json,'$.amt') AS REAL)) s FROM rec WHERE coll='pays' GROUP BY inv").all())
+    map.set(+r.inv, +r.s || 0);
+  _payIdxCache = { ver, map };
+  return map;
+}
+function invoiceAgg(u, W, args) {
+  const payByInv = payByInvoice();
+  let live = 0, cancelled = 0, total = 0, due = 0, cancelledTotal = 0;
+  const rows = st("SELECT id, json_extract(json,'$.items') items, CAST(json_extract(json,'$.disc') AS REAL) disc," +
+    "CAST(json_extract(json,'$.ctDisc') AS REAL) ctDisc, json_extract(json,'$.ctOff') ctOff, CAST(json_extract(json,'$.vat') AS REAL) vat," +
+    "CAST(json_extract(json,'$.compShare') AS REAL) comp, CAST(json_extract(json,'$.paid') AS REAL) paid," +
+    "CAST(json_extract(json,'$.retCompCut') AS REAL) rcc, CAST(json_extract(json,'$.retUse') AS REAL) retUse," +
+    "CAST(json_extract(json,'$.ppUse') AS REAL) ppUse, CAST(json_extract(json,'$.posRet') AS REAL) posRet," +
+    "COALESCE(json_extract(json,'$.canceled'),0) canceled, COALESCE(json_extract(json,'$.deleted'),0) deleted" +
+    " FROM rec WHERE " + W).all(...args);
+  for (const v of rows) {
+    let sub = 0; try { for (const i of JSON.parse(v.items || '[]')) sub += (+i.price || 0) * (+i.qty || 0); } catch (_) {}
+    const tot = Math.max(0, r2s(r2s(sub) - (+v.disc || 0) - (v.ctOff ? 0 : (+v.ctDisc || 0)) + (+v.vat || 0)));
+    if (v.canceled || v.deleted) { cancelled++; cancelledTotal += tot; continue; }
+    live++; total += tot;
+    const d = tot - Math.max(0, +v.comp || 0) - (+v.rcc || 0) - ((+v.paid || 0) + (payByInv.get(+v.id) || 0)) - (+v.retUse || 0) - (+v.ppUse || 0) - (+v.posRet || 0);
+    if (d > 0.009) due += d;
+  }
+  return { live, cancelled, total: r2s(total), due: r2s(due), cancelledTotal: r2s(cancelledTotal) };
+}
+/* Server aggregates for reports/alerts/accounts/KPI headers: counts and sums
+   only, never history rows. Cached per data version. */
+const _aggCache = { key: '', val: null };
+function serverAgg(u, kind, month, date) {
+  const key = getVer() + '|' + month + '|' + date + '|' + (userPages(u) === null ? 'ALL' : userPages(u).join(','));
+  if (_aggCache.key === key && _aggCache.val) return _aggCache.val;
+  const cnt = (coll, cond, ...a) => canColl(u, coll)
+    ? st('SELECT COUNT(*) n FROM rec WHERE coll=?' + (cond ? ' AND ' + cond : '')).get(coll, ...a).n : 0;
+  const sumAmt = (coll, cond, ...a) => canColl(u, coll)
+    ? (+st("SELECT COALESCE(SUM(CAST(json_extract(json,'$.amt') AS REAL)),0) s FROM rec WHERE coll=?" + (cond ? ' AND ' + cond : '')).get(coll, ...a).s || 0) : 0;
+  const M = "substr(COALESCE(json_extract(json,'$.date'),''),1,7)=?";
+  const invMonth = /^\d{4}-\d{2}$/.test(month)
+    ? invoiceAgg(u, "coll='invoices' AND substr(COALESCE(json_extract(json,'$.date'),''),1,7)=?", [month])
+    : invoiceAgg(u, "coll='invoices'", []);
+  const out = {
+    kind, month, date, invoices: invMonth,
+    counts: {}, monthCounts: {},
+    paysMonth: r2s(sumAmt('pays', M, month)), expensesMonth: r2s(sumAmt('expenses', M, month)),
+    claimsOpen: cnt('claims', "COALESCE(json_extract(json,'$.status'),'') NOT IN ('paid','closed','rejected','canceled','cancelled')"),
+    ordersOpen: cnt('orders', "COALESCE(json_extract(json,'$.status'),'requested') IN ('requested','pending','collected')"),
+    ordersOld: cnt('orders', "COALESCE(json_extract(json,'$.status'),'requested') IN ('requested','pending','collected') AND substr(COALESCE(json_extract(json,'$.date'),''),1,10)<?", date),
+    erOpen: cnt('er', "COALESCE(json_extract(json,'$.status'),'') NOT IN ('done','left','closed','admitted','to_clinic')"),
+    erOld: cnt('er', "COALESCE(json_extract(json,'$.status'),'') NOT IN ('done','left','closed','admitted','to_clinic') AND substr(COALESCE(json_extract(json,'$.date'),''),1,10)<?", date),
+    rxNew: cnt('rxs', "json_extract(json,'$.status')='new'"),
+    admissionsActive: cnt('admissions', "(json_extract(json,'$.dateOut') IS NULL AND COALESCE(json_extract(json,'$.status'),'') NOT IN ('out','discharged','canceled','cancelled'))"),
+    apptsMonth: cnt('appts', M, month), surgeriesMonth: cnt('surgeries', M, month),
+    movesMonth: cnt('moves', M, month), attMonth: cnt('att', M, month),
+  };
+  for (const c of BOOT_HEAVY) if (canColl(u, c)) out.counts[c] = cnt(c);
+  _aggCache.key = key; _aggCache.val = out;
+  return out;
 }
 const _kpiCache = { key: '', val: null };
 function homeKpis(u, date) {
@@ -2016,9 +2129,7 @@ function homeKpis(u, date) {
   /* money aggregates: parse only the needed extracts, cached per data version */
   let invTodayCount = 0, invTodayTotal = 0, dues = 0, compDue = 0, unbilled = 0;
   if (canColl(u, 'invoices')) {
-    const payByInv = new Map();
-    for (const r of st("SELECT CAST(json_extract(json,'$.invoice') AS INTEGER) inv, SUM(CAST(json_extract(json,'$.amt') AS REAL)) s FROM rec WHERE coll='pays' GROUP BY inv").all())
-      payByInv.set(+r.inv, +r.s || 0);
+    const payByInv = payByInvoice();
     const rows = st("SELECT id, substr(COALESCE(json_extract(json,'$.date'),''),1,10) d, json_extract(json,'$.items') items," +
       "CAST(json_extract(json,'$.disc') AS REAL) disc, CAST(json_extract(json,'$.ctDisc') AS REAL) ctDisc, json_extract(json,'$.ctOff') ctOff," +
       "CAST(json_extract(json,'$.vat') AS REAL) vat, CAST(json_extract(json,'$.compShare') AS REAL) comp, CAST(json_extract(json,'$.paid') AS REAL) paid," +
@@ -2654,6 +2765,24 @@ async function handleApi(req, res, url) {
   if (p === '/api/list' && m === 'GET') {
     const r = listQuery(a.u, url);
     return send(res, r.code, r.body, req);
+  }
+  if (p === '/api/record' && m === 'GET') {
+    const coll = String(url.searchParams.get('coll') || ''), id = Math.floor(+url.searchParams.get('id') || 0);
+    if (!isColl(coll) || !id) return send(res, 400, { ok: false, error: 'unknown record' });
+    if (!canColl(a.u, coll)) return send(res, 403, { ok: false, error: 'not permitted' });
+    const mods = effMods({ cfg: metaGet('cfg') }); const off = offColls(mods);
+    const r = st('SELECT json FROM rec WHERE coll=? AND id=?').get(coll, id);
+    if (!r) return send(res, 404, { ok: false, error: 'not found' });
+    let row; try { row = JSON.parse(r.json); } catch (_) { return send(res, 500, { ok: false, error: 'bad record' }); }
+    row = filterRow(a.u, coll, row, off);
+    if (row === null) return send(res, 403, { ok: false, error: 'not permitted' });
+    return send(res, 200, { ok: true, coll, row }, req);
+  }
+  if (p === '/api/agg' && m === 'GET') {
+    const kind = String(url.searchParams.get('kind') || 'reports');
+    const month = /^\d{4}-\d{2}$/.test(String(url.searchParams.get('month') || '')) ? String(url.searchParams.get('month')) : nowISO().slice(0, 7);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get('date') || '')) ? String(url.searchParams.get('date')) : nowISO().slice(0, 10);
+    return send(res, 200, { ok: true, agg: serverAgg(a.u, kind, month, date) }, req);
   }
   if (p === '/api/home-kpis' && m === 'GET') {
     const d = String(url.searchParams.get('date') || '');
@@ -3368,7 +3497,10 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
       const _mv = b.meta[_mk];
       if (_mv && typeof _mv === 'object') { delete _mv.__proto__; delete _mv.constructor; delete _mv.prototype; }
     }
+    /* 0.36.234: حفظة تدقيق بس (فتح ملف مريض) شغل حقيقي — كانت بترجع 400 «حفظة فاضية»
+       والعميل يفهمها انقطاع اتصال ويعيد المحاولة للأبد والشريط الأحمر ثابت */
     const _hasWork = Object.values(b.ops).some(v => v.length) || Object.values(b.del).some(v => v.length) ||
+      (b._clientAudit && b._clientAudit.length > 0) ||
       ['cfg', 'govs', 'ids'].some(k => b.meta[k] !== undefined);
     if (!_hasWork) return send(res, 400, { ok: false, error: 'حفظة فاضية' });
     // منع تصادم الأرقام بين الأجهزة
@@ -4548,6 +4680,8 @@ if (!process.argv.includes('--close-run')) {
     try {
       const t = Date.now();
       filteredStateJson({ role: 'admin', perm: { pages: [] } }, 'core');
+      const _adm = { role: 'admin', perm: { pages: [] } }, _today = nowISO().slice(0, 10);
+      homeKpis(_adm, _today); serverAgg(_adm, 'reports', _today.slice(0, 7), _today); patientIndex(); payByInvoice();
       log('state cache warmed in', Date.now() - t, 'ms');
     } catch (e) { log('state cache warm failed', e.message); }
   }, 1500).unref();

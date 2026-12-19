@@ -15,6 +15,7 @@
   /* كده مستخدم مش من حقه يشوف مجموعة مستحيل يمسحها، ومفيش مسح بالغلط لو السيرفر رجّع بيانات أقل. */
   var SEEN = {};
   var sending = false, frozen = null, failN = 0, mode = 'boot', lastOkAt = 0;
+  var SAVE_DIRTY = false; /* 0.36.234: علم حفظ بدل مسح كل السجلات في hasPending مع كل poll */
   var saveT = null, retryT = null, pollT = null, booted = false;
   /* مؤشر المزامنة التفاضلية: آخر seq شفناه من السيرفر + epoch/sig للتحقق.
      المؤشر ما بيتحركش غير بسحب (delta/full/bootstrap) — الحفظ لوحده ما بيقدّمهوش. */
@@ -132,7 +133,8 @@
   async function cacheSave(){
     if(!S)return;
     try{
-      var plan=colls().filter(function(c){return Array.isArray(S[c])&&S[c].length});
+      var _HEAVYC=['patients','appts','admissions','er','surgeries','invoices','pays','orders','rxs','moves','expenses','charges','claims','att','attPunch','eiDocs','audit'];
+      var plan=colls().filter(function(c){return _HEAVYC.indexOf(c)<0&&Array.isArray(S[c])&&S[c].length}); /* 0.36.235: الكاش للخفيف بس — الثقيل ما يتخزنش ولا يتفك على الجهاز */
       var rest={};Object.keys(S).forEach(function(k){if(colls().indexOf(k)<0&&k.charAt(0)!=='_')rest[k]=S[k]});
       var meta={seq:SEQ,epoch:EPOCH,sig:SIG,ver:VER,users:USERS,writable:WRITABLE,at:Date.now(),
         colls:plan,lazy:[...DEFERRED],seen:Object.keys(SEEN),counts:LAZY_COUNTS,rest:JSON.stringify(rest)};
@@ -316,7 +318,7 @@
   /* 0.36.119: المقارنة بتتجاهل حقول الحفظ — من غير كده السجل اللي ما اتغيرش كان بيتبعت كل حفظة
      ورقم rev بتاعه بيزيد، فبتحصل تعارضات وهمية وحلقة حفظ مستمرة */
   var BOOK = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, _base: 1, _wn: 1, savedAt: 1, _savedAt: 1, lastSavedAt: 1 };
-  function norm(o) { try { var c = {}; Object.keys(o || {}).forEach(function (k) { if (!BOOK[k]) c[k] = o[k]; }); return JSON.stringify(c); } catch (e) { return JSON.stringify(o); } }
+  function norm(o) { try { var c = {}; Object.keys(o || {}).forEach(function (k) { if (BOOK[k]) return; if (k === 'docs' && Array.isArray(o[k]) && !o[k].length) return; /* 0.36.234: docs:[] تطبيع محلي مش تعديل — من غير ده أي حفظ بعد تحميل المرضى بيبعت 22 ألف سجل ويقطع الاتصال */ c[k] = o[k]; }); return JSON.stringify(c); } catch (e) { return JSON.stringify(o); } }
   var _normCache = new Map();
   function normJ(j) {
     if (j == null) return String(j);
@@ -420,7 +422,7 @@
   async function doFlush() {
     if (sending || !S) return;
     if (!frozen) frozen = buildPayload();
-    if (!frozen) { if (mode !== 'ok') okBar(); return; }
+    if (!frozen) { SAVE_DIRTY = false; if (mode !== 'ok') okBar(); return; }
     sending = true;
     setBar('work', 'بيتحفظ على السيرفر…');
     var p = frozen;
@@ -464,6 +466,7 @@
       }
       var again = buildPayload();
       if (again) { okBar(); setBar('work', 'بيتحفظ على السيرفر…'); frozen = again; sending = false; doFlush(); return; }
+      SAVE_DIRTY = false;
       okBar();
       /* المؤشر (seq/epoch/sig) ما بيتحركش بالحفظ — بنسحب delta من آخر مؤشر شفناه،
          كده بناخد نسخة السيرفر النهائية لشغلنا + أي شغل جهاز تاني حصل في النص،
@@ -558,6 +561,15 @@
         setBar('bad', 'الجلسة انتهت — سجّل دخول تاني');
         return;
       }
+      if (e.status === 400) {
+        /* 0.36.234: رفض دائم من السيرفر مش انقطاع — إعادة المحاولة للأبد كانت بتثبّت
+           شريط «مفيش اتصال» والسيرفر شغال. بنوقف ونعرض السبب الحقيقي. */
+        frozen = null; SAVE_DIRTY = false;
+        var m400 = (e.body && (e.body.error || e.body.msg)) || e.message || '';
+        setBar('bad', 'السيرفر رفض الحفظة: ' + m400);
+        if (typeof toast === 'function') toast('السيرفر رفض الحفظة: ' + m400);
+        return;
+      }
       if (e.status === 403) {
         /* 0.34.0: ممنوع تعديل — مفيش فايدة من إعادة المحاولة، والرسالة لازم تكون واضحة */
         frozen = null;
@@ -575,8 +587,10 @@
   function hasPending() {
     /* 0.36.118: من غير جلسة مسجّلة مفيش شغل «مستني يتحفظ» — كان بينبّه غلط على شاشة الدخول */
     if (!TOKEN) return false;
-    if (sending || frozen) return true;
-    try { return !!buildPayload(); } catch (e) { return false; }
+    /* 0.36.234: ممنوع buildPayload هنا — كان بيمسح JSON كل سجل (200 ألف+) مع كل فحص
+       اتصال فيجمّد الشاشة ويخلي الـpoll يفشل بمهلته فيظهر «مفيش اتصال» والسيرفر شغال.
+       الحفظ بيعدي دايمًا على NH.save فالعلم ده هو الحقيقة. */
+    return !!(sending || frozen || SAVE_DIRTY);
   }
   window.nhSaving = function () { return !!sending; };
 
@@ -985,54 +999,60 @@
 
   /* تحميل مجموعة كسولة واحدة عند فتح صفحتها — دفعات 1000 بتنازل، شريط تقدم،
      دمج من غير ما يغطي تعديل محلي، وبعد الاكتمال بس تبقى قابلة للحذف. */
+  /* 0.36.235 phase-2 radical: a heavy collection is NEVER loaded whole.
+     ensure() fetches one bounded working window (recent/open rows) through
+     /api/list and merges it as known records; the collection stays DEFERRED
+     forever, so deletes from a partial view remain impossible and search /
+     detail / totals go to the server. */
+  var WINDOWED = {};
+  var WINDOW_SIZE = { patients: 300, invoices: 300, appts: 500, orders: 300, rxs: 300, admissions: 300,
+    er: 200, surgeries: 200, pays: 300, moves: 300, expenses: 200, charges: 300, claims: 200,
+    att: 500, attPunch: 500, eiDocs: 200, audit: 200 };
+  function mergeKnown(coll, rows) {
+    if (!S) return 0;
+    if (!Array.isArray(S[coll])) S[coll] = [];
+    var have = new Map(S[coll].map(function (x) { return [+x.id, x]; }));
+    var b = BASE.get(coll); if (!b) { b = new Map(); BASE.set(coll, b); }
+    var sb = SBASE.get(coll); if (!sb) { sb = new Map(); SBASE.set(coll, sb); }
+    var n = 0;
+    (rows || []).forEach(function (row) {
+      var id = +row.id, j = JSON.stringify(row);
+      if (!b.has(id)) b.set(id, j);
+      if (!sb.has(id)) sb.set(id, j);
+      if (!have.has(id)) { S[coll].push(row); have.set(id, row); n++; }
+    });
+    /* hard cap: browser working set stays bounded even after many searches */
+    var cap = (WINDOW_SIZE[coll] || 300) * 4;
+    if (S[coll].length > cap) {
+      /* evict clean known rows only — dirty/new rows are never dropped */
+      var excess = S[coll].length - cap, kept = [];
+      for (var i = 0; i < S[coll].length; i++) {
+        var row = S[coll][i], id = +row.id;
+        if (excess > 0 && b.has(id) && b.get(id) === JSON.stringify(row)) { excess--; b.delete(id); sb.delete(id); continue; }
+        kept.push(row);
+      }
+      S[coll] = kept;
+    }
+    return n;
+  }
   function loadColl(coll, gen) {
     if (!DEFERRED.has(coll)) return Promise.resolve(true);
+    if (WINDOWED[coll]) return Promise.resolve(true);
     if (ENSURE_P[coll]) return ENSURE_P[coll];
-    var total = Math.max(1, +LAZY_COUNTS[coll] || 1), doneRows = 0;
     ENSURE_P[coll] = (async function () {
-      LOADING = true; LOADCOLL = coll; LOADPCT = 0;
-      setBar('work', 'بيحمّل ' + (COLL_AR[coll] || coll) + '… 0%'); prog(0, 'بيحمّل ' + (COLL_AR[coll] || coll));
+      LOADING = true; LOADCOLL = coll; LOADPCT = 30;
+      setBar('work', 'بيحمّل ' + (COLL_AR[coll] || coll) + '…'); prog(30, 'بيحمّل ' + (COLL_AR[coll] || coll));
       try {
-        var after = 0, tries = 0;
-        var have = new Set((S[coll] || []).map(function (x) { return +x.id; }));
-        if (!S._del || typeof S._del !== 'object') S._del = {};
-        var b = BASE.get(coll); if (!b) { b = new Map(); BASE.set(coll, b); }
-        var sb = SBASE.get(coll); if (!sb) { sb = new Map(); SBASE.set(coll, sb); }
-        for (;;) {
-          if (gen !== GEN || !TOKEN) return false;
-          var r;
-          try {
-            r = await req('/api/boot-chunk?coll=' + encodeURIComponent(coll) + '&after=' + after + '&limit=1000', { timeout: 60000 });
-            tries = 0;
-          } catch (e) {
-            if (++tries > 5) throw e;
-            await sleep(1500 * tries); continue;
-          }
-          if (gen !== GEN || !TOKEN) return false;
-          (r.rows || []).forEach(function (row) {
-            var id = +row.id, j = JSON.stringify(row);
-            if (!b.has(id)) b.set(id, j);
-            if (!sb.has(id)) sb.set(id, j);
-            if (have.has(id)) return;
-            have.add(id);
-            if (row.deleted) { (S._del[coll] = S._del[coll] || []).push(row); }
-            else S[coll].push(row);
-          });
-          doneRows += (r.rows || []).length;
-          LOADPCT = Math.min(99, Math.floor(doneRows * 100 / total));
-          setBar('work', 'بيحمّل ' + (COLL_AR[coll] || coll) + '… ' + LOADPCT + '%');
-          prog(LOADPCT, 'بيحمّل ' + (COLL_AR[coll] || coll));
-          after = +r.next || after;
-          if (r.done) break;
-          await sleep(0);
-        }
-        DEFERRED.delete(coll); SEEN[coll] = 1; delete LAZY_COUNTS[coll];
-        LOADING = Object.keys(ENSURE_P).length > 1; LOADPCT = 100; LOADCOLL = '';
-        prog(100, 'اكتمل تحميل ' + (COLL_AR[coll] || coll) + ' ✅');
-        okBar(); cacheSave();
+        var r = await req('/api/list?coll=' + encodeURIComponent(coll) + '&page=1&size=' + (WINDOW_SIZE[coll] || 300), { timeout: 30000 });
+        if (gen !== GEN || !TOKEN) return false;
+        mergeKnown(coll, r.rows || []);
+        if (r.total != null) LAZY_COUNTS[coll] = +r.total;
+        WINDOWED[coll] = 1;
+        LOADPCT = 100; LOADCOLL = '';
+        prog(100, 'جاهز ✅'); okBar();
         return true;
       } catch (e) {
-        LOADING = false; LOADCOLL = '';
+        LOADCOLL = '';
         setBar('bad', 'تحميل ' + (COLL_AR[coll] || coll) + ' وقف — حاول تاني من نفس الصفحة');
         return false;
       } finally { delete ENSURE_P[coll]; if (!Object.keys(ENSURE_P).length) { LOADING = false; LOADP = null; } }
@@ -1048,7 +1068,7 @@
   /* مسح حالة الجلسة من الذاكرة: بيانات وأساسات وصلاحيات ومؤشر — المستخدم الجاي يبدأ من السيرفر نضيف */
   function resetSessionState() {
     S = null; BASE = new Map(); SBASE = new Map(); SEEN = {}; VER = 0; DEFERRED = new Set(); LAZY_COUNTS = {}; ENSURE_P = {}; LOADING = false; LOADP = null; LOADPCT = 0; LOADCOLL = '';
-    SEQ = null; EPOCH = null; SIG = null; WRITABLE = undefined; frozen = null;
+    SEQ = null; EPOCH = null; SIG = null; WRITABLE = undefined; frozen = null; SAVE_DIRTY = false; WINDOWED = {};
     MB = { cfg: 'null', govs: 'null', ids: 'null' };
     pullFailN = 0; pollFailN = 0; nextPollAt = 0; nextPullAt = 0;
     if (pullRetryT) { clearTimeout(pullRetryT); pullRetryT = null; }
@@ -1087,7 +1107,7 @@
     pending: hasPending,
     online: function () { return mode === 'ok' || mode === 'work'; },
 
-    save: function (s) { if (s) S = s; flush(120); },
+    save: function (s) { if (s) S = s; SAVE_DIRTY = true; flush(120); },
     /* 0.36.134: قفل السجل المفتوح للتعديل */
     lock: function (coll, id) { return req('/api/lock', { method: 'POST', body: JSON.stringify({ coll: coll, id: id }) }).catch(function () { return null; }); },
     unlock: function (coll, id) { return req('/api/unlock', { method: 'POST', body: JSON.stringify({ coll: coll, id: id }) }).catch(function () { return null; }); },
@@ -1250,7 +1270,6 @@
       if (!need.length || !S) return true;
       var gen = GEN, okAll = true;
       for (var i = 0; i < need.length; i++) { if (!await loadColl(need[i], gen)) okAll = false; }
-      if (okAll) pull(true);
       return okAll;
     },
     list: async function (coll, o) {
@@ -1258,9 +1277,30 @@
       var qs = '?coll=' + encodeURIComponent(coll) + '&page=' + (+o.page || 1) + '&size=' + (+o.size || 30)
         + (o.q ? '&q=' + encodeURIComponent(o.q) : '') + (o.from ? '&from=' + o.from : '')
         + (o.to ? '&to=' + o.to : '') + (o.status ? '&status=' + encodeURIComponent(o.status) : '')
-        + (o.patient != null ? '&patient=' + (+o.patient) : '');
-      return await req('/api/list' + qs, { timeout: 30000 });
+        + (o.patient != null ? '&patient=' + (+o.patient) : '')
+        + (o.gov ? '&gov=' + encodeURIComponent(o.gov) : '') + (o.markaz ? '&markaz=' + encodeURIComponent(o.markaz) : '')
+        + (o.clinic != null && o.clinic !== '' ? '&clinic=' + encodeURIComponent(o.clinic) : '')
+        + (o.doctor != null && o.doctor !== '' ? '&doctor=' + encodeURIComponent(o.doctor) : '')
+        + (o.emp != null && o.emp !== '' ? '&emp=' + encodeURIComponent(o.emp) : '')
+        + (o.invoice != null && o.invoice !== '' ? '&invoice=' + encodeURIComponent(o.invoice) : '')
+        + (o.sort ? '&sort=' + encodeURIComponent(o.sort) : '') + (o.agg ? '&agg=1' : '');
+      var r = await req('/api/list' + qs, { timeout: 30000 });
+      if (r && r.rows) mergeKnown(coll, r.rows);
+      if (r && r.total != null) LAZY_COUNTS[coll] = +r.total;
+      return r;
     },
+    record: async function (coll, id) {
+      var r = await req('/api/record?coll=' + encodeURIComponent(coll) + '&id=' + (+id), { timeout: 30000 });
+      if (r && r.row) mergeKnown(coll, [r.row]);
+      return r && r.row;
+    },
+    agg: async function (kind, month) {
+      var d = new Date(), ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      var r = await req('/api/agg?kind=' + encodeURIComponent(kind || 'reports') + '&month=' + encodeURIComponent(month || ds.slice(0, 7)) + '&date=' + ds, { timeout: 30000 });
+      window.__NH_AGG = (r && r.agg) || null;
+      return window.__NH_AGG;
+    },
+    windowed: function () { return Object.keys(WINDOWED); },
     kpis: async function () {
       try {
         var d = new Date(), ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');

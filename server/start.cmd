@@ -74,7 +74,7 @@ set /a "MINNUM=%NODEMIN%" 2>nul
 if not "%MAJNUM%"=="%NODEMAJ%" goto enginefail
 if %MAJNUM% LSS 22 goto oldnode
 if %MAJNUM%==22 if %MINNUM% LSS 5 goto oldnode
-goto mklog
+goto detect
 
 :enginefail
 echo.
@@ -106,6 +106,32 @@ echo.
 pause
 exit /b 1
 
+
+rem ---------- Already running? Open browser, do not start a second copy ----------
+rem A second launch used to append to the log file the running server
+rem holds open, print "used by another process" and hang. Detect OUR
+rem instance first: server-url.txt + instance fingerprint via /api/hello.
+rem An old/other server on the port never matches the fingerprint.
+:detect
+if not exist "%APP%server-url.txt" goto mklog
+if not exist "%APP%data\instance-id.txt" goto mklog
+set "NH_URLFILE=%APP%server-url.txt"
+set "NH_IDFILE=%APP%data\instance-id.txt"
+set "NH_OUT=%TEMP%\el-nahas-running-%RANDOM%%RANDOM%.txt"
+powershell -NoProfile -Command "try { $u=(Get-Content -LiteralPath $env:NH_URLFILE -Raw).Trim(); $id=(Get-Content -LiteralPath $env:NH_IDFILE -Raw).Trim(); $h=Invoke-RestMethod -Uri ($u.TrimEnd('/') + '/api/hello') -TimeoutSec 2; if ($h.hms -eq $true -and $h.instance -eq $id) { Set-Content -LiteralPath $env:NH_OUT -Value $u -NoNewline; exit 0 } } catch {}; exit 1"
+if errorlevel 1 goto mklog
+set "URL="
+set /p URL=<"%NH_OUT%"
+del "%NH_OUT%" >nul 2>nul
+if not defined URL goto mklog
+echo.
+echo   El Nahas server is already running in the background: %URL%
+echo   Opening your browser now. Nothing was restarted.
+echo   To stop it on purpose, run stop.cmd. To restart, run restart.cmd.
+start "" "%URL%"
+timeout /t 3 /nobreak >nul
+exit /b 0
+
 :mklog
 if not exist "%APP%logs" mkdir "%APP%logs" 2>nul
 if not exist "%APP%data" mkdir "%APP%data" 2>nul
@@ -120,29 +146,32 @@ del "%DATEFILE%" >nul 2>nul
 if defined LOGDATE set "LOG=%APP%logs\server-%LOGDATE%.log"
 
 rem ---------- First run: offer boot autostart (one UAC approval) ----------
-if not exist "%APP%data\autostart-asked.txt" (
-  echo.
-  echo   First run: enable autostart so the server starts with Windows,
-  echo   hidden in the background, even before anyone logs in?
-  echo   Windows will ask for administrator approval once.
-  set "ANS="
-  set /p ANS=  Enable autostart now? [Y/N]:
-  if /i "%ANS%"=="Y" goto autostartnow
-  if /i "%ANS%"=="YES" goto autostartnow
-  echo asked> "%APP%data\autostart-asked.txt"
-  goto autostartdone
-  :autostartnow
-  "%NODE%" "%APP%install-autostart.js"
-  rem Only remember the question when enabling actually succeeded; a denied
-  rem UAC prompt must not silently burn the one-time offer forever.
-  if not errorlevel 1 echo asked> "%APP%data\autostart-asked.txt"
-  :autostartdone
-)
+rem NOTE: no labels and no goto inside a parenthesized block. cmd.exe
+rem breaks on that (the window just flashes and closes on first run).
+if exist "%APP%data\autostart-asked.txt" goto autostartdone
+echo.
+echo   First run: enable autostart so the server starts with Windows,
+echo   hidden in the background, even before anyone logs in?
+echo   Windows will ask for administrator approval once.
+set "ANS="
+set /p ANS=  Enable autostart now? [Y/N]:
+if /i "%ANS%"=="Y" goto autostartnow
+if /i "%ANS%"=="YES" goto autostartnow
+echo asked> "%APP%data\autostart-asked.txt"
+goto autostartdone
+:autostartnow
+"%NODE%" "%APP%install-autostart.js"
+rem Only remember the question when enabling actually succeeded; a denied
+rem UAC prompt must not silently burn the one-time offer forever.
+if not errorlevel 1 echo asked> "%APP%data\autostart-asked.txt"
+:autostartdone
 
-rem ---------- Launch hidden in background, then close this window ----------
+rem ---------- Launch hidden in background, verify, then close ----------
 rem The black console is NOT what keeps the server alive: a hidden
 rem supervisor (run-hidden.vbs) runs it detached and restarts it on crash.
 rem Closing this window or the browser does not stop the server.
+rem But this window must NOT close before the server proves it is up:
+rem it waits for server-url.txt (written only when listening/reusing).
 echo.
 echo   El Nahas server starting in the background...
 echo   Folder : %APP%
@@ -150,20 +179,48 @@ echo   Engine : %NODE% (v%NODEVER%)
 echo   Log    : %LOG%
 del "%APP%server-url.txt" >nul 2>nul
 >>"%LOG%" echo === start === 2>nul
+if not errorlevel 1 goto launch
+rem Log locked by a running copy: use a unique log instead of dying.
+set "LOG=%APP%logs\server-%LOGDATE%-%RANDOM%%RANDOM%.log"
+>>"%LOG%" echo === start === 2>nul
 if errorlevel 1 goto runvisible
-start "" /min wscript.exe "%APP%run-hidden.vbs" "%NODE%" "%ENTRY%" "%LOG%" %*
-rem Give it a moment to pick its port and open the browser itself.
-timeout /t 4 /nobreak >nul
+echo   Note: previous log was busy, using %LOG%
+:launch
+start "" /min wscript.exe "%APP%run-hidden.vbs" "%NODE%" "%ENTRY%" "%LOG%" --no-open %*
+set /a TRIES=0
+:waitup
+if exist "%APP%server-url.txt" goto isup
+set /a TRIES+=1
+if %TRIES% GEQ 30 goto notup
+timeout /t 1 /nobreak >nul
+goto waitup
+:isup
+set "URL="
+set /p URL=<"%APP%server-url.txt"
 echo.
-echo   Server is running in the background. This window will close now.
-echo   Closing windows does NOT stop the server.
-if exist "%APP%server-url.txt" (
-  set /p URL=<"%APP%server-url.txt"
-  echo   Address: %URL%
-)
+echo   Server is running in the background: %URL%
+echo   Opening your browser now. Closing windows does NOT stop it.
 echo   To stop it on purpose, run stop.cmd. To restart, run restart.cmd.
+start "" "%URL%"
 timeout /t 3 /nobreak >nul
 exit /b 0
+:notup
+echo.
+echo ================================================================
+echo   [!] The server did NOT start within 30 seconds.
+echo   Nothing was deleted. Your data folder is untouched.
+echo   Log file: %LOG%
+echo   ---- Last lines of the log ----
+set "NH_LOG=%LOG%"
+powershell -NoProfile -Command "Get-Content -LiteralPath $env:NH_LOG -Tail 20 -ErrorAction SilentlyContinue"
+echo   ------------------------------------------------------------
+echo   Common causes: antivirus blocking node.exe, or the ZIP was
+echo   not fully extracted. Fix: extract the ZIP again into a fresh
+echo   folder and run start.cmd there. Do not install anything.
+echo ================================================================
+echo.
+pause
+exit /b 1
 
 :runvisible
 echo.
