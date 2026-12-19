@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1';
-const APP_VER='0.36.210';
+const APP_VER='0.36.211';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -15984,13 +15984,15 @@ function chatIdEq(a,b){return a!=null&&b!=null&&String(a)===String(b)}
 function chatIdIn(list,id){return (list||[]).some(x=>chatIdEq(x,id))}
 function chatUsers(){try{return usersStore().users||[]}catch(e){return []}}
 function chatEmp(s,id){return /^\d+$/.test(String(id))?(s.employees||[]).find(e=>+e.id===+id)||null:null}
-function chatEmpByNorm(s){const m={};
+function chatEmpByNorm(s){const m={},dup={};
  for(const e of (s.employees||[])){if(e.active===false||e.deleted)continue;
-  const n=chatNormName(e.name);if(n&&!(n in m))m[n]=e}
+  const n=chatNormName(e.name);if(!n)continue;
+  if(n in m)dup[n]=1;else m[n]=e}
+ for(const n in dup)delete m[n]; /* اسم مكرر = ما نخمنش، زي السيرفر */
  return m}
 /* هوية حساب مستخدم: empId مربوط ← مطابقة اسم مطبّع ← docId→طبيب→موظف ← 'u:<username>' */
 function chatIdentityOf(s,u,byNorm){if(!u||!u.u)return null;
- if(u.empId){const e=chatEmp(s,u.empId);if(e&&!e.deleted)return +e.id}
+ if(u.empId&&+u.empId>0)return +u.empId; /* الربط الصريح هو الهوية حتى لو السجل مش ظاهر */
  const map=byNorm||chatEmpByNorm(s);
  const nm=chatNormName(u.name);
  if(nm&&map[nm])return +map[nm].id;
@@ -16055,8 +16057,7 @@ function chatMembers(s,g,people){if(!g)return [];people=people||chatPeople(s);
  const stored=[],seen={};
  for(const x of (g.members||[])){const id=chatIdNorm(x);
   if(id==null||String(id)==='0'||seen[String(id)])continue;seen[String(id)]=1;stored.push(id)}
- if(stored.length)return stored;
- if(g.kind==='dept'){const dept=g.dept||g.name,out=[];
+ if(g.kind==='dept'){ /* عضوية القسم مشتقة بالوظيفة/الدور، زي السيرفر */const dept=g.dept||g.name,out=[];
   for(const p of people){
    if((p.emp&&chatDeptMatch(p.emp,dept))||(p.user&&CHAT_ROLE_DEPT[p.user.role]===dept))out.push(p.id)}
   return out}
@@ -16068,6 +16069,7 @@ function _ensureChatSetup(s){
  const all=s.chatGroups.find(g=>g.kind==='all'&&!g.deleted);
  if(!all)s.chatGroups.push({id:nid(s,'chatGroups'),name:'كل المستشفى',kind:'all',members:[],by:'النظام',created:TODAY()});
  else if(all.name==='كل الموظفين')all.name='كل المستشفى';
+ if(window.NH&&window.NH.save)return; /* السيرفر بيبعت الجروبات المرئية بس — البذرة المحلية تعمل نسخ مكررة */
  const defs=[['استقبال','dept'],['تمريض','dept'],['معمل','dept'],['صيدلية','dept'],['حسابات','dept'],['إدارة','dept']];
  for(const [nm,kd] of defs)
   if(!s.chatGroups.some(g=>!g.deleted&&String(g.name)===nm))
