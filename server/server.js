@@ -2225,7 +2225,7 @@ async function handleApi(req, res, url) {
     const _ak = un.toLowerCase();
     const _acct = LOGIN_ACCT.get(_ak) || { n: 0, until: 0 };
     if (_acct.until > Date.now()) return send(res, 429, { ok: false, msg: 'محاولات كتير على الحساب ده — استنى ' + Math.ceil((_acct.until - Date.now()) / 1000) + ' ثانية وجرب تاني' });
-    const row = st('SELECT json FROM users WHERE u=?').get(un);
+    const row = st('SELECT json FROM users WHERE u=? COLLATE NOCASE').get(un); /* 0.36.220: اسم المستخدم مش حساس لحالة الحروف */
     /* Uniform error + dummy hash: no user enumeration by message or timing. */
     if (!row) { pbk(pw, 'nh-dummy-salt-0000'); _acct.n++; if (_acct.n >= 5) _acct.until = Date.now() + Math.min(300000, 5000 * Math.pow(2, _acct.n - 5)); LOGIN_ACCT.set(_ak, _acct); return send(res, 401, { ok: false, msg: 'اسم المستخدم أو كلمة السر غلط' }); }
     const u = JSON.parse(row.json);

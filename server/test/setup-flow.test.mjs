@@ -56,6 +56,11 @@ try {
   const fp = 'fp-setup-' + 'a'.repeat(40);
   const login = await req('POST', '/api/login', { u: 'moh', p: 'Pass1234', dev: fp, devName: 'test', agent: 'test' });
   ok('المدير الجديد يقدر يدخل', login.status === 200 && login.j && !!login.j.token, JSON.stringify(login.j && { ok: login.j.ok, error: login.j.error }));
+  /* خروج ثم دخول تاني بنفس البيانات — سيناريو محمد بالظبط */
+  const tok = login.j.token;
+  await req('POST', '/api/logout', {}, { Authorization: 'Bearer ' + tok, 'x-nh-dev': fp });
+  const login2 = await req('POST', '/api/login', { u: 'MOH', p: 'Pass1234', dev: fp, devName: 'test', agent: 'test' });
+  ok('بعد الخروج: دخول تاني بنفس البيانات (وحالة حروف مختلفة) شغال', login2.status === 200 && login2.j && !!login2.j.token, JSON.stringify(login2.j && { ok: login2.j.ok, msg: login2.j.msg }));
   const bad = await req('POST', '/api/login', { u: 'moh', p: 'wrong-pass', dev: fp, devName: 'test', agent: 'test' });
   ok('كلمة سر غلط بتترفض برسالة', bad.status !== 200 && !!(bad.j && bad.j.error||bad.j.msg), JSON.stringify(bad));
 } finally {
