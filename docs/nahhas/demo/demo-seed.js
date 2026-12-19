@@ -601,6 +601,24 @@
           }
         });
       })();
+      /* HMS fix: توحيد مفردات الحالات في البذرة نفسها — عمليات canceled→cancelled،
+         طلبات قديمة للقياسية، تقويم فترات مطالبات غير حقيقية، وطريقة تحصيل صريحة للجهات */
+      (st.surgeries || []).forEach(function (x) {
+        if (x.status === 'canceled') x.status = 'cancelled';
+        if (x.status === 'cancelled') x.canceled = 1;
+        else if (x.status === 'done' || x.status === 'scheduled') x.canceled = 0;
+      });
+      var _ordMap = { done: 'resulted', ready: 'verified', closed: 'delivered', canceled: 'cancelled', cancel: 'cancelled' };
+      (st.orders || []).forEach(function (o) { if (_ordMap[o.status]) o.status = _ordMap[o.status]; });
+      function _clampD(d) {
+        var m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return d;
+        var last = new Date(+m[1], +m[2], 0).getDate();
+        return (+m[2] >= 1 && +m[2] <= 12 && +m[3] > last)
+          ? (m[1] + '-' + m[2] + '-' + String(last).padStart(2, '0')) : d;
+      }
+      (st.claims || []).forEach(function (c) { c.from = _clampD(c.from); c.to = _clampD(c.to); });
+      (st.compPays || []).forEach(function (x) { if (!x.method) x.method = 'cash'; });
       (function walk(o) {
         if (!o || typeof o !== 'object') return;
         Object.keys(o).forEach(function (k) {
