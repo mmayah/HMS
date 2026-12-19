@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.226';
+const APP_VER='0.36.228';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -6692,7 +6692,7 @@ window.soapPrint=id=>{const s=store(),n=(s.soap||[]).find(x=>+x.id===+id);if(!n)
   +'\n<scr'+'ipt>window.onload=function(){window.print()}</scr'+'ipt></body></html>');
  w.document.close()};
 /* ===== 0.36.5: دليل الشاشة (؟) ===== */
-/* ===== 0.36.226: رحلة المريض · تنبيهات ذكية · واتساب · مسح الأسورة · تسليم وردية · إعادة طلب · مساعدة ===== */
+/* ===== 0.36.228: رحلة المريض · تنبيهات ذكية · واتساب · مسح الأسورة · تسليم وردية · إعادة طلب · مساعدة ===== */
 const FEAT_PAGES=['journey','alerts','wacenter','scan','shiftclose','reorder','helpcenter'];
 const FEAT_ROLE_PAGES={reception:['journey','wacenter','scan','shiftclose','helpcenter'],cashier:['journey','wacenter','scan','shiftclose','helpcenter'],fin:['alerts','journey','reorder','helpcenter'],accEmp:['journey','wacenter','shiftclose','helpcenter'],nurse:['journey','scan','shiftclose','helpcenter'],nurseMgr:['journey','alerts','scan','shiftclose','helpcenter'],doctor:['journey','scan','helpcenter'],pharm:['journey','scan','reorder','helpcenter'],lab:['journey','scan','wacenter','helpcenter'],rad:['journey','scan','wacenter','helpcenter'],ops:['journey','alerts','shiftclose','helpcenter'],purch:['reorder','alerts','helpcenter'],hr:['alerts','helpcenter'],quality:['alerts','journey','helpcenter'],maintMgr:['alerts','helpcenter']};
 function featCanPage(p){const u=curUser();if(!u)return false;if(u.role==='admin'||u.role==='dev')return true;
@@ -18564,26 +18564,61 @@ window.bkKeyPrint=()=>{
  accPrint(html,'مفتاح الاسترجاع');
 };
 setTimeout(()=>{try{loadBkKey()}catch(e){}},60);
+/* 0.36.228: GAMA SOLUTIONS = مركز تحكم كامل — كل الإعدادات هنا، مفيش إعداد مستخبي براها */
+const GAMA_SECTIONS=[
+ ['devices','🖥 الأجهزة واعتمادها','الأجهزة المتصلة والحد الأقصى'],
+ ['users','👥 المستخدمون والصلاحيات','المستخدمين'],
+ ['backup','💾 النسخ الاحتياطي','نسخة احتياطية مشفّرة'],
+ ['bksched','🗓 جدول النسخ والمسار والإيميل','جدول النسخ الاحتياطي'],
+ ['update','🔄 التحديث والرجوع','تحديث البرنامج'],
+ ['autostart','🖥 التشغيل مع الويندوز','تشغيل السيرفر مع الويندوز'],
+ ['qr','📱 عنوان السيرفر وQR','دخول الأجهزة'],
+ ['diag','🩺 التشخيص ومكان البيانات','مكان البيانات على السيرفر'],
+ ['mail','📧 إعدادات الإيميل','النسخة اليومية على الإيميل'],
+ ['hospital','🏥 بيانات المستشفى','بيانات المستشفى'],
+ ['mods','🧩 الوحدات الاختيارية','الوحدات الاختيارية'],
+ ['vault','🔐 خزنة الملف الطبي','خزنة الملف الطبي']];
+window.gamaGo=function(id){const el=document.getElementById('gama-'+id);if(el)el.scrollIntoView({behavior:'smooth',block:'start'})};
 function VDevSet(){
  setTimeout(()=>{try{secBootLoads()}catch(e){}},0);
  const u=curUser();
  if(!u||u.role!=='dev')return '<div class=panel><p class=hint>الصفحة دي مش موجودة.</p></div>';
  let html='';try{html=VSettingsAll();}catch(e){html='';}
- const parts=String(html||'').split(/(?=<h3>)/).filter(ch=>{const t=setTitleOf(ch);return ch.trim()&&(isSensitiveTitle(t)||DEV_ALSO.some(x=>t.indexOf(x)===0))});
+ /* شيل كارت «افتح إعدادات المطور» — إحنا فيها أصلًا */
+ html=String(html||'').replace(/<div class=panel style="border-color:#B42318"><b>🔐 GAMA SOLUTIONS<\/b>[\s\S]*?<\/div>/,'');
+ /* كل أقسام الإعدادات بدون استثناء، كل قسم بمعرّف للتنقل بضغطة واحدة */
+ const raw=html.split(/(?=<h3>)/).filter(ch=>ch&&ch.trim());
+ const used={};
+ const parts=raw.map(ch=>{
+   const t=setTitleOf(ch);
+   const sec=GAMA_SECTIONS.find(x=>t&&t.indexOf(x[2])===0&&!used[x[0]]);
+   const id=sec?sec[0]:'sec-'+Math.random().toString(36).slice(2,8);
+   if(sec)used[sec[0]]=1;
+   return '<div id="gama-'+id+'" class=gama-sec>'+ch+'</div>';
+ });
  let h='<div class=gama-head>'
   +gamaLogoHead()
-  +'<div class=gama-sub>كل الإعدادات الحساسة في مكان واحد — للمطور فقط</div></div>';
- h+='<div class=panel style="border-color:#B42318"><b>🔒 إعدادات حساسة — للمطور فقط</b>'
-  +'<p class=hint>الإيميل والنسخ على السحابة والسيرفر والتحديث والتشفير ودخول الأجهزة. الصفحة دي مش ظاهرة لمدير المستشفى ولا لأي مستخدم تاني، والسيرفر بيرفض أي قراءة أو حفظ ليها من غير حساب المطور — حتى لو حد ناداها على طول.</p></div>';
- h+='<div class=panel><b>👁 معاينة الأدوار</b><p class=hint>شوف البرنامج بعين كل وحدة — استقبال، حسابات، تمريض، معمل… — من غير خروج ولا كلمات سر. المعاينة للقراءة بس: أي حفظ بيتمنع، والرجوع لGAMA من الشريط الأحمر اللي هيظهر فوق.</p><div class=fbtns>'
+  +'<div class=gama-sub>مركز التحكم الكامل — كل إعدادات النظام هنا، مفيش إعداد برا الصفحة دي</div></div>';
+ h+='<div class=panel style="border-color:#B42318"><b>🔒 GAMA SOLUTIONS — كل الإعدادات</b>'
+  +'<p class=hint>الأجهزة واعتمادها، المستخدمون والصلاحيات، النسخ الاحتياطي وجدوله ومساره وإيميله، التحديث والرجوع، التشغيل مع الويندوز، عنوان السيرفر وQR، التشخيص، واتساب، بيانات المستشفى، سجل التدقيق، ومعاينة الأدوار — كلها في الصفحة دي. دوس على أي قسم توصله على طول.</p>'
+  +'<div class=fbtns>'
+  +GAMA_SECTIONS.map(x=>'<button class="add sm grey" onclick="gamaGo(\''+x[0]+'\')">'+x[1]+'</button>').join('')
+  +'<button class="add sm grey" onclick="gamaGo(\'preview\')">👁 معاينة الأدوار</button>'
+  +'<button class="add sm grey" onclick="go(\'audit\')">🕵 سجل التدقيق</button>'
+  +'<button class="add sm grey" onclick="go(\'wacenter\')">💬 واتساب المريض</button>'
+  +'</div>'
+  +'<p class=hint>عنوان السيرفر الحالي: <b dir=ltr>'+esc(location.origin)+'</b> '
+  +(updIsServer()?'<button class="add sm" onclick="joinQR()">📷 كود دخول الأجهزة (QR)</button>':'')+'</p></div>';
+ h+='<div class=panel id="gama-preview"><b>👁 معاينة الأدوار</b><p class=hint>شوف البرنامج بعين كل وحدة — استقبال، حسابات، تمريض، معمل… — من غير خروج ولا كلمات سر. المعاينة للقراءة بس: أي حفظ بيتمنع، والرجوع لGAMA من الشريط الأحمر اللي هيظهر فوق.</p><div class=fbtns>'
   +Object.entries(ROLES).filter(([k])=>k!=='dev'&&k!=='user').map(([k,v])=>'<button class="add sm grey" onclick="previewStart(\''+k+'\')">'+esc(v.label)+'</button>').join('')
   +'</div></div>';
- h+=bkSchedPanel();
+ h+='<div id="gama-bksched">'+bkSchedPanel()+'</div>';
  setTimeout(()=>{try{loadBkSched()}catch(e){}},40);
  h+=bkKeyPanel();
  setTimeout(()=>{try{loadBkKey()}catch(e){}},40);
  h+=devPassPanel();
- h+=parts.length?parts.join(''):'<div class=panel><p class=hint>لا توجد أقسام حساسة معروضة الآن.</p></div>';
+ h+=parts.length?parts.join(''):'<div class=panel><p class=hint>لا توجد أقسام إعدادات معروضة الآن.</p></div>';
+ if(!used.mail)h+='<div id="gama-mail"><h3>📧 النسخة اليومية على الإيميل</h3><div class=panel><p class=hint>إعدادات إيميل النسخ الاحتياطي (المرسل وكلمة سر التطبيق والمستلم واختبار الإرسال) بتظهر هنا في نسخة السيرفر، وجدول الإرسال بالإيميل في قسم «جدول النسخ الاحتياطي» فوق.</p><button class="add sm grey" onclick="gamaGo(\'bksched\')">🗓 جدول النسخ والإيميل</button></div></div>';
  return h}
 function VSettings(){
   const counts={};SET_CATS.forEach(c=>counts[c.k]=setCount(c.k));
