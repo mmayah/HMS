@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.223';
+const APP_VER='0.36.224';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -702,11 +702,14 @@ const ROLES={
  radiology:{label:'فني أشعة',pages:['today','chat','patients','orders','rad','stock'],acts:['chatUse','labDraw','labResult','orderAdd','labTest','reqNew','issueDept']},
  purch:{label:'مشتريات ومخزن',pages:['today','chat','materials','suppliers','stock','stkloc','itemsimport','custody','reports'],acts:['chatUse','supplierEdit','poNew','poSend','poRecv','poRecvCancel','poCancelOrder','reqNew','rfqNew','rfqQuote','rfqPick','issueDept','countDo','stockEdit','custodyEdit']},
  cashier:{label:'محاسب / خزينة',pages:['today','chat','patients','invoices','einvoice','insurance','claims','accounts','banks','reports','petty','custody'],acts:['chatUse','collect','expense','closeDay','invNew','jrnlNew','cashEdit','refund','custodyEdit','claimPay']},
- fin:{label:'مدير مالي',pages:['today','chat','materials','suppliers','stock','accounts','banks','petty','reports','invoices','einvoice','insurance','claims','kpi','activity','assets','capital','custody'],acts:['chatUse','supplierEdit','poNew','poApprove','reqApprove','rfqPick','expense','expApprove','closeDay','collect','jrnlNew','jrnlDel','jrnlEdit','cashEdit','countApprove','periodClose','refund','stockEdit','payerEdit','claimApprove','claimPay','custodyEdit']},
+ fin:{label:'مدير حسابات',pages:['today','chat','materials','suppliers','stock','accounts','banks','petty','reports','invoices','einvoice','insurance','claims','kpi','activity','assets','capital','custody'],acts:['chatUse','supplierEdit','poNew','poApprove','reqApprove','rfqPick','expense','expApprove','closeDay','collect','jrnlNew','jrnlDel','jrnlEdit','cashEdit','countApprove','periodClose','refund','stockEdit','payerEdit','claimApprove','claimPay','custodyEdit']},
  hr:{label:'موارد بشرية',pages:['today','chat','hr','honor','payroll','att','attimp','attmobile','attdev','attdirect','attset','attunmatched','shifts','shiftgrid','shiftswap','leaves','ot','pen','empdocs','ins','units','jobdesc','custody','reports'],acts:['chatUse','empEdit','attMark','payrollRun','leaveApprove','otApprove','penApprove','unitEdit','empDocEdit','insEdit','shiftEdit','custodyEdit']},
  quality:{label:'جودة ومكافحة عدوى',pages:['today','chat','quality','incidents','maintenance','calibration','infection','incubators','morgue','ambulance','reports','kpi','activity'],acts:['chatUse','incEdit','deptEdit']},
  maint:{label:'صيانة وأصول',pages:['today','chat','assets','capital','maintenance','calibration','ambulance','stock','stkloc','suppliers','reports'],acts:['chatUse','deptEdit','issueDept','stockEdit','countDo','reqNew']},
  claims:{label:'مسؤول مطالبات',pages:['today','chat','patients','invoices','insurance','claims','reports'],acts:['chatUse','claimNew','claimSubmit','claimApprove','claimPay','payerEdit']},
+ ops:{label:'إدارة العمليات',pages:['today','chat','patients','queue','inpatient','board','nursing','er','or','orders','lab','rad','incubators','reports','kpi','activity'],acts:['chatUse','patientEdit','admit','erIntake','orBook','orManage','orderAdd','noteAdd','handover','chargeAdd']},
+ er:{label:'طوارئ',pages:['today','chat','patients','queue','inpatient','board','er','orders','lab','rad','ambulance','invoices'],acts:['chatUse','patientEdit','erIntake','admit','orderAdd','chargeAdd','invNew','collect','vitalAdd','noteAdd']},
+ accEmp:{label:'موظف حسابات',pages:['today','chat','patients','invoices','einvoice','banks','petty'],acts:['chatUse','invNew','collect','expense']},
  admin:{label:'مدير المستشفى',pages:[],acts:[]},
  dev:{label:'مطور (GAMA)',pages:['devset'],acts:[]},
  user:{label:'مخصص',pages:['today'],acts:[]}};
@@ -775,7 +778,7 @@ const PRINT={
   if(o.after)h+=o.after;
   if(o.note)h+='<div class=inv-note>'+esc(o.note)+'</div>';
   if(o.signs&&o.signs.length)h+='<div class=inv-sign>'+o.signs.map(x=>'<span>'+esc(x)+'</span>').join('')+'</div>';
-  h+='<div class=doc-foot><span>'+esc(o.foot||('طُبع بواسطة '+(u.name||u.u||'')+' — '+when))+'</span></div>';
+  h+='<div class=doc-foot><span>'+esc(o.foot||('طُبع بواسطة '+actorName(u.u,u.name,u.role)+' — '+when))+'</span></div>';
   /* 0.36.83: الرأس واللوجو يتكرروا في أول كل صفحة (thead بيتكرر في الطباعة) */
   try{const _head=PRINT.head();
    h='<table class="doc-wrap"><thead><tr><td>'+_head+'</td></tr></thead><tbody><tr><td>'+h+'</td></tr></tbody></table>'}catch(e){}
@@ -1036,6 +1039,12 @@ function canPage(p){const u=curUser();if(!u)return false;
  const par=PAGE_PARENT[p];if(par&&!modPageOn(par))return false;
  return (u.perm.pages||[]).includes(p)}
 function canAct(a){const u=curUser();if(!u)return false;if(u.role==='admin'||u.role==='dev')return true;return (u.perm.acts||[]).includes(a)}
+/* 0.36.224: مين عمل إيه — ختم السيرفر (createdBy/updatedBy + الاسم والدور) */
+function actorName(u,name,role){const n=name||u||'';if(!n)return '';const rl=(ROLES[role]&&ROLES[role].label)||(role==='admin'?'مدير المستشفى':role==='dev'?'GAMA':'');return n+(rl?' ('+rl+')':'')}
+function actorLine(r){if(!r)return '';const c=actorName(r.createdBy,r.createdByName,r.createdByRole),u=actorName(r.updatedBy,r.updatedByName,r.updatedByRole);
+ const ct=String(r.createdAtSrv||'').slice(0,16).replace('T',' '),ut=String(r.updatedAt||'').slice(0,16).replace('T',' ');
+ if(!c&&!u)return '';
+ return '<div class=hint>👤 '+(c?'أنشأه '+esc(c)+(ct?' · '+esc(ct):''):'')+(u&&u!==c?' · آخر تعديل '+esc(u)+(ut?' · '+esc(ut):''):'')+'</div>'}
 /* 0.36.124: رسالة منع مفهومة — بتقول مين يقدر يعمل الإجراء بدل «ليست لديك صلاحية» */
 const ACT_WHO={patientEdit:'تسجيل وتعديل بيانات المرضى',chargeAdd:'تحميل خدمة على حساب المريض',medEdit:'الملف الطبي',incEdit:'سجل الحوادث',invNew:'إنشاء فاتورة',discount:'عمل خصم',delInv:'حذف فاتورة',collect:'تحصيل مبلغ',stockEdit:'تعديل المخزون',expense:'تسجيل مصروف',closeDay:'إقفالة اليوم',admit:'التنويم والإخلاء',erIntake:'استقبال طوارئ',orBook:'حجز عمليات',orderAdd:'طلبات المعمل والأشعة',supplierEdit:'الموردين',poNew:'أوامر الشراء',poApprove:'اعتماد أمر شراء',poSend:'إرسال أمر للمورد',poRecv:'استلام المشتريات',poRecvCancel:'إلغاء استلام',poCancelOrder:'إلغاء أمر شراء',reqNew:'طلب شراء داخلي',reqApprove:'اعتماد طلب شراء',rfqNew:'طلب عرض سعر',rfqQuote:'تسجيل عرض مورد',rfqPick:'اختيار عرض',issueDept:'صرف المخزون للأقسام',empEdit:'ملفات الموظفين',attMark:'تسجيل الحضور',payrollRun:'كشف الرواتب',payerEdit:'الشركات والتأمين',jrnlNew:'التسويات اليدوية',jrnlDel:'حذف تسوية يدوية',labDraw:'سحب العينات',labResult:'إدخال النتائج',labVerify:'اعتماد النتائج',labTest:'كتالوج الفحوصات',claimNew:'المطالبات',claimSubmit:'تقديم مطالبة',claimApprove:'اعتماد مطالبة',claimPay:'تحصيل مطالبة',vitalAdd:'العلامات الحيوية',medGive:'إعطاء الدواء',noteAdd:'ملاحظات التمريض',handover:'تسليم الوردية',orManage:'إدارة العمليات',rxNew:'الروشتات',rxDispense:'صرف الروشتات',pharmReturn:'مرتجع الصيدلية',leaveApprove:'اعتماد الإجازات',otApprove:'اعتماد الإضافي',penApprove:'اعتماد الجزاءات',unitEdit:'الهيكل التنظيمي',empDocEdit:'مستندات الموظفين',insEdit:'التأمينات',countDo:'جرد المخزون',countApprove:'اعتماد فروق الجرد',custodyEdit:'العهد',chatUse:'الشات',instrSend:'إرسال التعليمات',chatAdmin:'إدارة الشات',deptEdit:'سجلات الأقسام',cashEdit:'الخزينة والبنوك',roomRate:'أسعار الغرف',updateSys:'تحديث البرنامج',refund:'الرد النقدي',cfgEdit:'إعدادات البرنامج',priceEdit:'قائمة الأسعار والخدمات'};
 function noPerm(act){
@@ -9969,6 +9978,7 @@ function VPatient(id,edit){const s=store();const isNew=!id;
     +'<a class=pq href="#" onclick="patDraw(\'book\','+p.id+');return false"><span>📋</span>حجز</a>'
     +'<a class=pq href="#" onclick="go(\'med-'+p.id+'\');return false"><span>🩺</span>الملف</a>'
     +'</div>';}
+  h+=actorLine(p);
   h+=patStickyHead(s,p,bal);
   h+=dischOverrideCard(s,_ovAdm);
   /* 0.36.116: كارت تأكيد الحجز بعد الحجز مباشرة */
@@ -11016,7 +11026,7 @@ function VInvCore(id){const s=store(),c=s.cfg,v=s.invoices.find(x=>x.id===id);
   signs:['الخزنة','المريض']});
  /* 0.36.191: الطباعة من صفحة طباعة نضيفة — مش window.print على الشاشة */
  try{window.__invDocs=window.__invDocs||{};window.__invDocs[v.id]=_doc}catch(e){}
- return _doc
+ return _doc+actorLine(v)
  +'<div class="panel noprint"><button class="add sm" onclick="printInvA4('+v.id+')">'+ICO.printer+' طباعة A4</button> '
  +(due>0&&canAct('collect')?'<button class="add sm" onclick="collect('+v.id+')">💵 تحصيل '+num(due)+'</button> ':'')
  +'<button class="add sm grey" onclick="invR80('+v.id+')">🧾 إيصال 80مم</button> '
@@ -11026,7 +11036,7 @@ function VInvCore(id){const s=store(),c=s.cfg,v=s.invoices.find(x=>x.id===id);
  +(canAct('delInv')?'<button class=x onclick="invDel('+v.id+')">حذف</button> ':'')
  +'<button class="add sm grey" onclick="go(\'invoices\')">رجوع</button> <span class=hint>'+(due<=0?'✅ مدفوعة':'⏳ باقي '+num(due))+'</span></div>'
  +(pays.length?'<div class="panel noprint"><h4>التحصيلات</h4>'+pays.map(x=>'<div class=invrow><span class=no>'+esc(x.no||fdate(x.date))+'</span>'
-   +'<span class=m><small>'+esc(x.by||'')+' · '+fdate(x.date)+'</small></span><b>'+num(x.amt)+'</b>'
+   +'<span class=m><small>'+esc(actorName(x.createdBy||x.by,x.createdByName,x.createdByRole)||x.by||'')+' · '+fdate(x.date)+'</small></span><b>'+num(x.amt)+'</b>'
    +' <button class="add sm grey" onclick="go(\'rcp-\'+x.id)">🧾 سند تحصيل</button></div>').join('')+'</div>':'')}
 window.invEdit=id=>{const s=store(),v=s.invoices.find(x=>x.id===id);if(!v)return;
  /* HMS: جهة الدفع بتتنقل للمسودة زي ما هي — تعديل فاتورة تأمين ممنوع يحوّلها نقدية */
@@ -17747,6 +17757,9 @@ function roleTasks(u){
   quality:[['الجودة','quality','shield'],['الحوادث','incidents','inc'],['مكافحة العدوى','infection','shield'],['المعايرة','calibration','gear'],['التقارير','reports','rep']],
   maint:[['الصيانة والأجهزة','maintenance','gear'],['الأصول والإهلاك','assets','stock'],['المعايرة','calibration','gear'],['المخزون','stock','stock']],
   claims:[['المطالبات','claims','claims'],['الشركات والتأمين','insurance','shield'],['بحث مريض','patients','users'],['التقارير','reports','rep']],
+  ops:[['العمليات','or','or'],['الداخلي','inpatient','bed'],['الطوارئ','er','er'],['الطلبات','orders','orders'],['مؤشرات التشغيل','kpi','rep']],
+  er:[['الطوارئ','er','er'],['مريض جديد','patient-new','users','patientEdit'],['الداخلي','inpatient','bed'],['الطلبات','orders','orders']],
+  accEmp:[['فاتورة جديدة','inv-new','inv','invNew'],['الفواتير والتحصيل','invoices','inv'],['الخزينة والبنوك','banks','bank'],['العهد النثرية','petty','cash']],
   reception:[['مريض جديد','patient-new','users','patientEdit'],['حجز عيادة','queue','queue'],['فاتورة جديدة','inv-new','inv','invNew'],['بحث مريض','patients','users'],['الطوارئ','er','er']]
  };
  const items=((role==='dev'||role==='admin')?T.admin:(T[role]||[])).filter(x=>canPage(x[1]==='patient-new'?'patients':(x[1]==='inv-new'?'invoices':x[1]))&&(!x[3]||canAct(x[3]))).slice(0,7);
