@@ -47,7 +47,8 @@ try {
   r = await req('GET', '/api/boot-chunk?coll=patients&after=0', { token: gtok, dev: fp });
   ok('gama chunk patients returns marker row', r.j.rows.length === 1 && r.j.rows[0].name === 'x');
   const net = fs.readFileSync(path.join(HERE, '..', 'client', 'net.js'), 'utf8');
-  ok('client skips deferred in buildPayload', net.includes('if (DEFERRED.has(c)) return;'));
+  ok('lazy coll: deletes suppressed in buildPayload', net.includes('var _lazy = DEFERRED.has(c)') && net.includes('مفيش حذف من عرض جزئي'));
+  ok('no auto heavy load at login', net.includes('تسجيل الكسول بس') && !net.includes('startDeferredLoad(deferred, myGen);\n      if'));
   ok('client yields between chunks', net.includes('await sleep(0)'));
   const start = fs.readFileSync(path.join(HERE, '..', 'start.cmd'), 'utf8');
   ok('start.cmd launches hidden supervisor and exits', start.includes('run-hidden.vbs') && start.includes('does NOT stop the server'));

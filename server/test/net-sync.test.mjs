@@ -279,8 +279,8 @@ console.log('11) ARRS');
 {
   const w = loadNet({ arr: null });
   const colls = w.NH._test.colls();
-  ok(colls.length === 108 && colls.includes('accounts') && colls.includes('audit') && colls.includes('soap'),
-    'الاحتياطية 108 مجموعة زي app.js', String(colls.length));
+  ok(colls.length === 115 && colls.includes('accounts') && colls.includes('audit') && colls.includes('soap'),
+    'الاحتياطية 115 مجموعة زي app.js', String(colls.length));
 }
 
 

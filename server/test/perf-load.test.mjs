@@ -7,8 +7,8 @@ let pass=0,fail=0; const ok=(n,c)=>{c?(pass++,console.log('✔ '+n)):(fail++,con
 ok('pat مفهرس بـMap مش بحث خطي', app.includes('_patIdx=new Map()') && !app.includes('s.patients.find(p=>p.id===+id)'));
 ok('فحص الدفتر بيقف أثناء التحميل وبيشتغل في الخمول', app.includes('NH.loading()') && app.includes('requestIdleCallback'));
 ok('بذور الإقلاع مرة واحدة بس', app.includes('window.__seeded'));
-const def=net.slice(net.indexOf('function startDeferredLoad'),net.indexOf('function resetSessionState'));
-ok('مفيش رندر كامل بعد كل مجموعة مؤجلة', (def.match(/safeRender\(\)/g)||[]).length===1);
+const def=net.slice(net.indexOf('function loadColl'),net.indexOf('function resetSessionState'));
+ok('مفيش رندر كامل أثناء تحميل مجموعة كسولة', (def.match(/safeRender\(\)/g)||[]).length===0);
 ok('دفعات أصغر 1000 مع تنازل للمتصفح', def.includes('limit=1000') && def.includes('await sleep(0)'));
 /* قياس: فهرس المرضى على حجم بيانات الحمل */
 const P=Array.from({length:22000},(_,i)=>({id:i+1,name:'مريض '+(i+1)}));
