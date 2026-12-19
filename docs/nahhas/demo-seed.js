@@ -1,12 +1,24 @@
 /* النسخة التجريبية الأونلاين: تحميل بيانات تجريبية تلقائيًا في نسخة الويب فقط.
    - السيرفر المحلي (localhost / 127.0.0.1) ما بيسيدش أبدًا.
    - لو فيه بيانات موجودة أصلًا، ما بنكتبش فوقها.
-   - زر واحد في الشريط يمسح التجريبي ويفتح فاضي. */
+   - زر واحد في الشريط يمسح التجريبي ويفتح فاضي.
+   - ?loadDemo=1 رابط صريح لتحميل البيانات الوهمية حتى لو الديمو مقفول/فاضي؛
+     بيستبدل الموجود مرة واحدة وبيمسح الباراميتر من العنوان فورًا. */
 (function () {
   var K = 'hms.v1', UK = 'hms.users', SK = 'hms.session', OFF = 'hms.demo.off';
   var isPages = /\.github\.io$/i.test(location.hostname);
   if (!isPages) return;                       /* الويب المنشور بس */
-  try { if (localStorage.getItem(OFF) === '1') return; } catch (e) { return; }
+  var forceLoad = /(?:^|[?&])loadDemo=1(?:&|$)/.test(location.search || '');
+  var demoOff = false;
+  try { demoOff = localStorage.getItem(OFF) === '1'; } catch (e) {}
+  function cleanForceParam() {
+    if (!forceLoad) return;
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete('loadDemo');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  }
   var D = window.__NH_DEMO_DATA;
   if (!D || !D.state) return;
   /* 0.36.179: نسخة الديمو بتتغير مع نسخة البرنامج — الترقية بتحصل قبل إقلاع البرنامج فمفيش reload */
@@ -77,9 +89,17 @@
       return true;
     } catch (e) { return false; }
   };
-  if (!hasData || staleDemo) window.__nhDemoLoad();
+  var loadFailed = false;
+  if (forceLoad) {
+    /* رابط صريح من المستخدم: حمّل الوهمي حتى لو OFF=1 أو فيه بيانات، مرة واحدة بس */
+    if (window.__nhDemoLoad()) demoOff = false; else loadFailed = true;
+    cleanForceParam();
+  } else if (!demoOff && (!hasData || staleDemo)) {
+    if (!window.__nhDemoLoad()) loadFailed = true;
+  }
   /* 0.36.199: الدخول التلقائي في الديمو بدور محدود (استقبال) مش مدير — وصاحب المستشفى يقدر يدخل كمدير بلينك */
   try {
+    if (demoOff) throw 0;
     var sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (e) {}
     var us = null; try { us = JSON.parse(localStorage.getItem(UK) || 'null'); } catch (e) {}
     if ((!sess || !sess.u) && us && Array.isArray(us.users) && us.users.length) {
@@ -100,7 +120,10 @@
       'gap:8px;align-items:center;justify-content:center;padding:6px 10px;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:6px;text-align:center';
     var sp = document.createElement('span');
     var narrow = (window.innerWidth || 400) < 640;
-    sp.textContent = narrow ? 'نسخة تجريبية — بيانات وهمية' : 'نسخة تجريبية — بيانات وهمية · وقت العرض ١:٣٠ م';
+    sp.textContent = loadFailed ? 'مش قادر أحفظ البيانات الوهمية — مساحة المتصفح ممكن تكون مليانة'
+      : demoOff ? 'النسخة التجريبية فاضية'
+      : narrow ? 'نسخة تجريبية — بيانات وهمية' : 'نسخة تجريبية — بيانات وهمية · وقت العرض ١:٣٠ م';
+    if (loadFailed) sp.setAttribute('role', 'alert');
     sp.style.cssText = 'font-weight:800;white-space:nowrap';
     /* 0.36.199: «ابدأ فاضي» اتشال من الشريط — بقى في الإعدادات. والشريط فيه لينك دخول المدير */
     var bt = document.createElement('a');
@@ -166,7 +189,7 @@
     tg.style.cssText = 'font:inherit;background:#fff;color:#7A4B00;border:1px solid #E9C46A;border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer';
     var seen = false;
     try { seen = localStorage.getItem('hms.demo.barSeen') === '1'; localStorage.setItem('hms.demo.barSeen', '1'); } catch (e) {}
-    var collapsed = narrow && seen;
+    var collapsed = narrow && seen && !demoOff && !loadFailed;
     function paintToggle() {
       tools.style.display = collapsed ? 'none' : 'inline-flex';
       tg.textContent = collapsed ? 'أدوات الديمو' : 'طيّ الشريط';
