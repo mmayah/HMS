@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   var TK = 'nh.tk', DEVK = 'nh.dev', SKEY = 'nahhas.session';
-  var S = null, USERS = { ver: 1, users: [] }, VER = 0, SLOT = 0, NEEDSETUP = false, DEVREADY = false;
+  var S = null, USERS = { ver: 1, users: [] }, VER = 0, SLOT = 0, NEEDSETUP = false, DEVREADY = false, HELLOUSERS = 0;
   var LAN = [], SPORT = 0;
   var TOKEN = localStorage.getItem(TK) || '';
   var BASE = new Map(), MB = { cfg: 'null', govs: 'null', ids: 'null' };
@@ -1011,6 +1011,7 @@
     },
     slot: function () { return SLOT; },
     needSetup: function () { return NEEDSETUP; },
+    usersCount: function () { return HELLOUSERS; },
     /* 0.36.96: خانة إنشاء حساب المطور — السيرفر هو اللي بيقول هل مسموح (loopback + مفيش حساب مطور) */
     devSetup: function () { return !!DEVREADY; },
     devInit: async function (pass) {
@@ -1166,10 +1167,15 @@
 
     saveUsers: function (x) {
       USERS = x;
-      req('/api/users', { method: 'POST', body: JSON.stringify({ users: x.users }) }).then(function (r) {
+      /* 0.36.220: بنرجع Promise بالنتيجة — إنشاء أول مدير لازم يستنى الحفظ قبل الدخول، والخطأ يظهر مش يضيع */
+      return req('/api/users', { method: 'POST', body: JSON.stringify({ users: x.users }) }).then(function (r) {
         if (r && r.users) USERS = { ver: 1, users: r.users };
+        NEEDSETUP = false;
+        return { ok: true };
       }).catch(function (e) {
-        if (typeof warn === 'function') warn((e.body && e.body.error) || 'مش عارف أحفظ المستخدمين على السيرفر', 'المستخدمين');
+        var msg = (e.body && e.body.error) || 'مش عارف أحفظ المستخدمين على السيرفر';
+        if (typeof warn === 'function') warn(msg, 'المستخدمين');
+        return { ok: false, msg: msg };
       });
     },
 
@@ -1235,7 +1241,7 @@
         try { hello = await req('/api/hello', { timeout: 6000 }); break; } catch (e) { await sleep(500); }
       }
       if (!hello) { offlineScreen(); return; }
-      NEEDSETUP = !!hello.setup;
+      NEEDSETUP = !!hello.setup; HELLOUSERS = +hello.users || 0;
       DEVREADY = !!hello.devSetup;
       try { showDbWarn(hello.dbWarn); } catch (e) { }
       if (TOKEN) {

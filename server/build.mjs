@@ -93,11 +93,16 @@ app = between(app,
 
 /* أول مرة: بعد إنشاء المدير، بندخل بيه على السيرفر */
 app = once(app,
-  "  saveUsers(us);setSession(un);route='today';render();toast('تم حساب المدير')}}",
-  "  saveUsers(us);const lr=await NH.login(un,p1);if(lr.ok)setSession(lr.u);route='today';render();toast('تم حساب المدير')}}",
+  "   setSession(un);route='today';render();toast('تم حساب المدير')",
+  "   const lr=await NH.login(un,p1);if(!lr.ok)return renderSetup(lr.msg||'اتعمل الحساب بس الدخول فشل — جرّب تسجل دخول',false,keep2);setSession(lr.u);route='today';render();toast('تم حساب المدير')",
   'setup-submit');
 
 app = once(app, "بياناتك بتتحفظ على الجهاز.", "بياناتك بتتحفظ على السيرفر — لا توجد نسخة على الأجهزة.", 'setup-hint');
+/* 0.36.220: رابط «اعمل حساب المدير» يظهر بس لو السيرفر أكد صفر مستخدمين */
+app = once(app,
+  "  +'<p class=hint>أول مرة على الجهاز ده؟ <a href=\"#\" onclick=\"renderSetup();return false\"><b>اعمل حساب المدير</b></a></p>'",
+  "  +(NH.needSetup()?'<p class=hint>أول مرة على الجهاز ده؟ <a href=\"#\" onclick=\"renderSetup();return false\"><b>اعمل حساب المدير</b></a></p>':'')",
+  'setup-link');
 
 app = once(app,
   "function bootAuth(){const us=usersStore();if(!us.users.length)return renderSetup();",
