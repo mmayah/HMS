@@ -106,14 +106,13 @@ function makeService(ctx) {
     if (!isWin) throw new Error('التشغيل التلقائي متاح على ويندوز بس');
     const winTask = require('./wintask.js');
     /* Task action = server exe directly (RestartOnFailure supervises the server,
-       not a wscript that exits immediately). The chosen port is persisted in the
-       task arguments AND data/service-port.json so a reboot keeps the same port. */
+       not a wscript that exits immediately). No --port is baked in: on every boot
+       the server prefers 8080 and falls back automatically if it is busy. */
     const portN = Math.floor(+port) || 0;
     try {
       const exe = process.pkg ? process.execPath
         : (fs.existsSync(path.join(ROOT, 'node.exe')) ? path.join(ROOT, 'node.exe') : process.execPath);
       let args = process.pkg ? '--no-open --service' : '"server.js" --no-open --service';
-      if (portN > 0 && portN < 65536) args += ' --port=' + portN;
       winTask.writeTaskXml(xmlFile, { exe: exe, args: args, workDir: ROOT });
       try { fs.writeFileSync(path.join(DATA, 'service-port.json'),
         JSON.stringify({ port: portN || null, exe: exe, args: args, at: new Date().toISOString() }, null, 2), 'utf8'); } catch (_) {}

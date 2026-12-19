@@ -3946,6 +3946,7 @@ server.on('listening', () => {
       '   Version: ' + APP_VER,
       '  ------------------------------------------------------------',
       '   This PC:        ' + SCHEME + '://localhost:' + port,
+      ...(port !== PORT0 ? ['   NOTE: port ' + PORT0 + ' was busy, so the server is using port ' + port + '. Use the addresses above.'] : []),
       ...(ips.length ? ips.map(ip => '   Other devices:  ' + SCHEME + '://' + ip + ':' + port) : ['   Other devices:  (no network address found)']),
       '  ------------------------------------------------------------',
       '   Keep this window open. Closing it stops the server.',
@@ -3966,6 +3967,7 @@ server.on('listening', () => {
         process.exit(1);
       }
     }
+    if (port !== PORT0) log('السيرفر شغال على البورت البديل', port, 'لأن', PORT0, 'مشغول — العنوان الفعلي مكتوب في server-url.txt');
     console.log(asciiOnly(lines.join('\n')));
     const urls = ips.map(ip => SCHEME + '://' + ip + ':' + port);
     try {
@@ -4013,10 +4015,20 @@ function sameProductOn(port, cb) {
     req.on('error', () => once(false));
   } catch (e) { once(false); }
 }
-function start(port, tries) {
-  tries = tries || 0;
+/* 0.36.212: البورت الافتراضي 8080، ولو مشغول ببرنامج تاني بنجرّب بدائل
+   تلقائيًا (8081 ثم 8082 ثم 8085 ثم 8083-8099) عشان الشغل ما يقفش.
+   لو اللي واخد البورت هو برنامج المستشفى نفسه بنستخدمه ومش بنشغّل نسخة تانية.
+   كل إقلاع بيبدأ من 8080 من جديد — مفيش بورت بديل بيلزق. */
+function portQueue(first) {
+  const q = [first, 8081, 8082, 8085];
+  for (let p = 8083; p <= 8099; p++) q.push(p);
+  return [...new Set(q)].filter(p => p > 0 && p < 65536);
+}
+let _devBootDone = false;
+function start(port, queue) {
+  queue = queue || portQueue(port);
   server.once('error', e => {
-    if (e.code === 'EADDRINUSE' && tries < 10) {
+    if (e.code === 'EADDRINUSE') {
       return sameProductOn(port, mine => {
         if (mine) {
           log('برنامج المستشفى شغال بالفعل على البورت', port, '— هستخدمه ومش هشغّل نسخة تانية');
@@ -4030,11 +4042,14 @@ function start(port, tries) {
           console.log('\n  البرنامج شغال بالفعل: ' + SCHEME + '://localhost:' + port + '/\n');
           process.exit(0);
         }
-        /* 0.36.188q: مفيش زحلقة لبورت تاني. البورت واحد وثابت — إما نسختنا شغالة عليه،
-           أو فيه برنامج تاني واخده وده لازم يبان للمستخدم بدل ما يتوه. */
-        const msg = 'البورت ' + port + ' مشغول ببرنامج تاني (مش برنامج المستشفى) — مش هشتغل على بورت غيره.';
+        const next = queue.find(p => p !== port);
+        if (next) {
+          log('البورت', port, 'مشغول ببرنامج تاني — هجرّب البورت', next, 'تلقائيًا');
+          console.log('  Port ' + port + ' is busy - trying port ' + next + ' instead...');
+          return start(next, queue.filter(p => p !== port));
+        }
+        const msg = 'كل البورتات من 8080 لـ8099 مشغولة — السيرفر مش قادر يبدأ.';
         log('!! ' + msg);
-        log('   اقفل البرنامج اللي واخد ' + port + ' وشغّل السيرفر تاني، أو غيّر بورت البرنامج التاني.');
         try { fs.writeFileSync(path.join(DATA, 'last-error.txt'), nowISO() + ' ' + msg + '\n', 'utf8'); } catch (_) { }
         console.log('\n  ' + msg + '\n');
         process.exit(3);
@@ -4043,7 +4058,7 @@ function start(port, tries) {
     console.error('server start failed:', e.message);
     process.exit(1);
   });
-  if (devBoot()) { try { process.exit(0); } catch (e) {} }
+  if (!_devBootDone) { _devBootDone = true; if (devBoot()) { try { process.exit(0); } catch (e) {} } }
   server.listen(port, process.env.NH_HOST || '0.0.0.0');
 }
 /* 0.36.87: حماية من فتح قاعدة فاضية بالغلط (تحديث، فولدر جديد، تشغيل من مسار مختلف)

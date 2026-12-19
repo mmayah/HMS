@@ -570,8 +570,8 @@ async function runInstall() {
          An existing Any-profile rule is tightened to Private. */
       ps("if (Get-NetFirewallRule -DisplayName 'El-Nahas-Server' -ErrorAction SilentlyContinue) { " +
          "Set-NetFirewallRule -DisplayName 'El-Nahas-Server' -Profile Private } else { " +
-         "New-NetFirewallRule -DisplayName 'El-Nahas-Server' -Direction Inbound -Action Allow -Protocol TCP -LocalPort " + PORT + " -Profile Private | Out-Null }");
-      log('exclusions: Defender folder + firewall TCP ' + PORT + ' (Private profile)');
+         "New-NetFirewallRule -DisplayName 'El-Nahas-Server' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8080-8099' -Profile Private | Out-Null }");
+      log('exclusions: Defender folder + firewall TCP 8080-8099 (Private profile)');
     }
   } else {
     log('(non-Windows: shortcuts/task/firewall skipped)');
@@ -606,7 +606,7 @@ async function runInstall() {
   }
   /* 0.36.188: بنسأل كل بورت في المدى — أول واحد بيرد بـ/api/hello هو السيرفر بتاعنا */
   if (!clientUrl) {
-    const found = await waitServer(PORT, PORT, 30000);
+    const found = await waitServer(PORT, 8099, 30000);
     if (found) {
       url = 'http://localhost:' + found.port + '/';
       log('السيرفر رد على البورت ' + found.port);
