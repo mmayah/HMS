@@ -70,7 +70,7 @@ const LOGF = path.join(DATA, 'log.txt');
 const asciiOnly = s => String(s).replace(/[^\x20-\x7E\r\n\t]/g, '?');
 const log = (...a) => {
   const line = '[' + new Date().toLocaleTimeString('en-GB') + '] ' + a.map(x => (x && x.message) ? x.message : String(x)).join(' ');
-  try { fs.appendFileSync(LOGF, line + '\n', 'utf8'); } catch (_) {}
+  try { fs.appendFileSync(LOGF, asciiOnly(line) + '\n', 'utf8'); } catch (_) {}
   console.log(asciiOnly(line));
 };
 /* Corrupt backup-key file fails CLOSED (bkkey throws): backups refuse to seal/open,
@@ -3863,9 +3863,9 @@ function devBoot() {
     const nxt = String(process.argv[i + 1] || '');
     if (!nxt || nxt.indexOf('--') === 0) {
       console.log('');
-      console.log('  لازم تحدد باسورد بعد --dev-pass');
-      console.log('  مثال:  create-dev-account.cmd   (أسهل طريقة — بيسألك عن الباسورد)');
-      console.log('  أو:    node server.js --dev-pass "كلمة السر"');
+      console.log('  A password is required after --dev-pass');
+      console.log('  Example: create-dev-account.cmd (asks for the password)');
+      console.log('  Or:      node server.js --dev-pass "your-password"');
       console.log('');
       process.exit(1);
     }
@@ -3881,7 +3881,7 @@ function devBoot() {
   });
   st('INSERT OR REPLACE INTO users(u,json) VALUES(?,?)').run(un, JSON.stringify(rec));
   st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), un, 'devBoot', 'dev account set');
-  log('✔ حساب المطور «' + un + '» اتظبط. شغّل السيرفر تاني من غير الأمر ده.');
+  log('Developer account "' + un + '" is set. Start the server again without this command.');
   return true;
 }
 
@@ -3980,7 +3980,7 @@ server.on('listening', () => {
         process.exit(1);
       }
     }
-    if (port !== PORT0) log('السيرفر شغال على البورت البديل', port, 'لأن', PORT0, 'مشغول — العنوان الفعلي مكتوب في server-url.txt');
+    if (port !== PORT0) log('Server is on fallback port', port, 'because', PORT0, 'is busy - actual address is in server-url.txt');
     console.log(asciiOnly(lines.join('\n')));
     const urls = ips.map(ip => SCHEME + '://' + ip + ':' + port);
     try {
@@ -4070,7 +4070,7 @@ function start(port, queue) {
         }
         const next = queue.find(p => p !== port);
         if (next) {
-          log('البورت', port, 'مشغول ببرنامج تاني — هجرّب البورت', next, 'تلقائيًا');
+          log('Port', port, 'is busy with another program - trying port', next, 'automatically');
           console.log('  Port ' + port + ' is busy - trying port ' + next + ' instead...');
           return start(next, queue.filter(p => p !== port));
         }
@@ -4276,12 +4276,12 @@ try {
 try {
   process.on('uncaughtException', e => {
     try { log('FATAL uncaught: ' + (e && (e.stack || e.message || e))); } catch (_) { }
-    try { console.error('\n!! خطأ قاتل: ' + (e && (e.stack || e.message))); } catch (_) { }
+    try { console.error('\n!! FATAL ERROR: ' + (e && (e.stack || e.message))); } catch (_) { }
     setTimeout(() => process.exit(1), 300);
   });
   process.on('unhandledRejection', e => {
     try { log('FATAL rejection: ' + (e && (e.stack || e.message || e))); } catch (_) { }
-    try { console.error('\n!! خطأ غير معالج: ' + (e && (e.stack || e.message))); } catch (_) { }
+    try { console.error('\n!! UNHANDLED ERROR: ' + (e && (e.stack || e.message))); } catch (_) { }
   });
 } catch (_) { }
 
