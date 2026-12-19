@@ -943,7 +943,7 @@
             if (gen !== GEN || !TOKEN) return;
             var r;
             try {
-              r = await req('/api/boot-chunk?coll=' + encodeURIComponent(coll) + '&after=' + after + '&limit=2000', { timeout: 60000 });
+              r = await req('/api/boot-chunk?coll=' + encodeURIComponent(coll) + '&after=' + after + '&limit=1000', { timeout: 60000 });
               tries = 0;
             } catch (e) {
               if (++tries > 5) throw e;
@@ -967,7 +967,8 @@
             await sleep(0);   /* نسيب المتصفح يتنفس بين الدفعات — مفيش تجميد */
           }
           DEFERRED.delete(coll); SEEN[coll] = 1;
-          safeRender();
+          /* 0.36.229: مفيش رندر كامل بعد كل مجموعة — ده كان بيجمّد الصفحة أثناء التحميل.
+             شريط التقدم بس، ورندر واحد في الآخر. */
           await sleep(0);
         }
         if (gen !== GEN) return;
