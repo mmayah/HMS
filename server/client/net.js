@@ -97,7 +97,47 @@
   }
   /* 0.36.97: قبل تسجيل الدخول مفيش «انقطاع» — الشريط بيتخفي بدل ما يخض الموظف */
   function hideBar() { try { mode = 'idle'; var d = bar(); d.className = 'nh-idle'; d.style.display = 'none'; } catch (e) {} }
-  function okBar() { lastOkAt = Date.now(); if (LOADING) { setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%'); return; } setBar('ok', 'متصل بالسيرفر · محفوظ ' + hhmm()); }
+  /* 0.36.229: شريط تقدم تحميل ظاهر دايمًا فوق — نسبة + المرحلة الحالية */
+  var COLL_AR={patients:'المرضى',appts:'المواعيد',admissions:'التنويم',er:'الطوارئ',surgeries:'العمليات',invoices:'الفواتير',pays:'المدفوعات',orders:'طلبات المعمل والأشعة',rxs:'الروشتات',moves:'حركات المخزون',expenses:'المصروفات',charges:'الخدمات',claims:'المطالبات',att:'الحضور',attPunch:'البصمات',eiDocs:'الفواتير الإلكترونية',audit:'سجل التدقيق'};
+  function prog(pct,stage){
+    css();
+    var d=document.getElementById('nh-prog');
+    if(!d){d=document.createElement('div');d.id='nh-prog';
+      d.style.cssText='position:fixed;top:0;inset-inline:0;z-index:100000;background:#0b2a5b;color:#fff;padding:8px 14px;font:700 14px/1.6 Cairo,system-ui,Tahoma,Arial,sans-serif;direction:rtl;box-shadow:0 2px 10px rgba(0,0,0,.25)';
+      d.innerHTML='<div id=nh-prog-txt></div><div style="height:10px;background:rgba(255,255,255,.25);border-radius:6px;overflow:hidden;margin-top:4px"><div id=nh-prog-fill style="height:100%;width:0;background:#22c55e;transition:width .2s"></div></div>';
+      document.body.appendChild(d)}
+    d.style.display='';
+    var t=document.getElementById('nh-prog-txt'),f=document.getElementById('nh-prog-fill');
+    if(t)t.textContent='بيحمّل البيانات… '+pct+'%'+(stage?' — '+stage:'');
+    if(f)f.style.width=pct+'%';
+    if(pct>=100)setTimeout(function(){try{d.style.display='none'}catch(e){}},1200);
+  }
+  /* 0.36.229: كاش الجهاز IndexedDB — الفتح اللي بعد كده من الكاش + دلتا بس */
+  function idb(){return new Promise(function(res,rej){
+    var rq=indexedDB.open('hms-device-cache',1);
+    rq.onupgradeneeded=function(){rq.result.createObjectStore('kv')};
+    rq.onsuccess=function(){res(rq.result)};rq.onerror=function(){rej(rq.error)}})}
+  async function cachePut(key,val){try{var db=await idb();
+    await new Promise(function(res,rej){var tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(val,key);tx.oncomplete=res;tx.onerror=function(){rej(tx.error)}});
+    db.close()}catch(e){}}
+  async function cacheGet(key){try{var db=await idb();
+    var v=await new Promise(function(res,rej){var rq=db.transaction('kv').objectStore('kv').get(key);rq.onsuccess=function(){res(rq.result)};rq.onerror=function(){rej(rq.error)}});
+    db.close();return v}catch(e){return null}}
+  function cacheKey(){try{var u=(JSON.parse(localStorage.getItem(SKEY)||'{}').u)||'';
+    return location.origin+'|'+u}catch(e){return location.origin}}
+  async function cacheSave(){
+    if(!S||LOADING)return;
+    try{
+      var meta={seq:SEQ,epoch:EPOCH,sig:SIG,ver:VER,users:USERS,writable:WRITABLE,at:Date.now(),colls:[]};
+      for(var i=0;i<colls().length;i++){var c=colls()[i];
+        if(Array.isArray(S[c])&&S[c].length){meta.colls.push(c);
+          await cachePut(cacheKey()+'|'+c,JSON.stringify(S[c]));await sleep(0)}}
+      var rest={};Object.keys(S).forEach(function(k){if(colls().indexOf(k)<0)rest[k]=S[k]});
+      meta.rest=JSON.stringify(rest);
+      await cachePut(cacheKey()+'|meta',meta);
+    }catch(e){}
+  }
+  function okBar() { lastOkAt = Date.now(); if (LOADING) { setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%'); prog(LOADPCT,'بيحمّل '+(COLL_AR[coll]||coll)); return; } setBar('ok', 'متصل بالسيرفر · محفوظ ' + hhmm()); }
 
   /* ---------- قواعد البيانات في الذاكرة ---------- */
   function setBase(remote, keepBase) {
@@ -930,7 +970,7 @@
     LOADING = true; LOADPCT = 0;
     var total = deferred.reduce(function (a, d) { return a + (+d.count || 0); }, 0) || 1;
     var doneRows = 0;
-    setBar('work', 'بيحمّل باقي البيانات في الخلفية… 0%');
+    setBar('work', 'بيحمّل باقي البيانات في الخلفية… 0%'); prog(0,'بداية التحميل');
     LOADP = (async function () {
       try {
         for (var di = 0; di < deferred.length; di++) {
@@ -972,8 +1012,8 @@
           await sleep(0);
         }
         if (gen !== GEN) return;
-        LOADING = false; LOADPCT = 100;
-        okBar(); safeRender();
+        LOADING = false; LOADPCT = 100; prog(100,'اكتمل التحميل ✅');
+        okBar(); safeRender(); cacheSave();
         pull(true);   /* دلتا من مؤشر الإقلاع: أي تغيير حصل أثناء التحميل يوصل */
       } catch (e) {
         if (gen !== GEN) return;
@@ -1183,7 +1223,37 @@
     loading: function () { return LOADING; },
     loadState: async function () {
       var myGen = ++GEN;   /* تحميل كامل جديد بيبطل أي سحب لسه طاير من قبل */
-      setBar('work', 'بيفتح البرنامج…');
+      setBar('work', 'بيفتح البرنامج…'); prog(2,'الاتصال بالسيرفر');
+      /* كاش الجهاز: لو فيه نسخة محفوظة لنفس المستخدم والسيرفر، نفتح منها فورًا
+         وبعدين دلتا التغييرات بس — مفيش تحميل كامل كل مرة */
+      try{
+        var _meta=await cacheGet(cacheKey()+'|meta');
+        if(_meta&&_meta.epoch){
+          var _v=await req('/api/version',{timeout:8000}).catch(function(){return null});
+          if(_v&&_v.epoch===_meta.epoch&&+_v.seq>=+(_meta.seq||0)){
+            prog(10,'بيانات محفوظة على الجهاز، جاري تحديث التغييرات');
+            var _S=JSON.parse(_meta.rest||'{}');
+            for(var _i=0;_i<(_meta.colls||[]).length;_i++){var _c=_meta.colls[_i];
+              var _rows=await cacheGet(cacheKey()+'|'+_c);
+              _S[_c]=_rows?JSON.parse(_rows):[];
+              prog(10+Math.floor(80*(_i+1)/Math.max(1,_meta.colls.length)),'بيفتح '+(COLL_AR[_c]||_c)+' من الجهاز');
+              await sleep(0)}
+            S=_S;USERS=_meta.users||{ver:1,users:[]};VER=+_meta.ver||0;
+            WRITABLE=_meta.writable;SEQ=_meta.seq;EPOCH=_meta.epoch;SIG=_meta.sig;
+            BASE=new Map();SBASE=new Map();SEEN={};
+            /* أساسات على دفعات بتنازل — مفيش مهمة طويلة تجمّد الصفحة */
+            for(var _j=0;_j<colls().length;_j++){var _cc=colls()[_j];SEEN[_cc]=1;
+              var _m=new Map(),_sb=new Map();
+              (S[_cc]||[]).forEach(function(r){var j=JSON.stringify(r);_m.set(+r.id,j);_sb.set(+r.id,j)});
+              BASE.set(_cc,_m);SBASE.set(_cc,_sb);await sleep(0)}
+            MB={cfg:JSON.stringify(S.cfg||null),govs:JSON.stringify(S.govs||null),ids:JSON.stringify(S._id||null)};
+            DEFERRED=new Set();LOADING=false;
+            prog(95,'بيحدّث التغييرات من السيرفر');
+            pull(true).then(function(){prog(100,'اكتمل ✅');cacheSave()}).catch(function(){prog(100,'اكتمل ✅')});
+            return {ok:true,cached:true,version:VER};
+          }
+        }
+      }catch(e){}
       var r = await req('/api/bootstrap', { timeout: 180000 });
       VER = +r.version || 0;
       setCursor(r);

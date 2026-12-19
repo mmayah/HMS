@@ -19,4 +19,7 @@ const s={patients:P}; let t=Date.now(),sum=0;
 for(const v of INV)sum+=pat(s,v.patient).name.length;
 const ms=Date.now()-t;
 ok('58 ألف بحث مريض مفهرس < 200ms (كان ~2000ms خطي) — '+ms+'ms', ms<200 && sum>0);
+ok('شريط تقدم ظاهر بنسبة ومرحلة عربية', net.includes('nh-prog') && net.includes('COLL_AR') && net.includes('prog(LOADPCT'));
+ok('كاش جهاز IndexedDB + دلتا عند الفتح التالي', net.includes('hms-device-cache') && net.includes('بيانات محفوظة على الجهاز') && net.includes('cacheSave()'));
+ok('تحميل حسب الدور من السيرفر (canColl)', fs.readFileSync(path.join(HERE,'..','server.js'),'utf8').includes('canColl(a.u, c)'));
 console.log(pass+'/'+(pass+fail)); process.exit(fail?1:0);
