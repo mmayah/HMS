@@ -72,7 +72,65 @@
     } catch (e) {}
     return st;
   }
+  /* HMS: نسخة وهمية مضغوطة تناسب localStorage على الموبايل.
+     البيانات الأصلية ~4.14 مليون حرف وكانت بتفشل في الحفظ (quota)، فبنحتفظ
+     بكل المرضى والفواتير والمواعيد والمالية والمخزون، ونقصّ بس التاريخي/المكرر:
+     حضور أقدم من 45 يوم، آخر 50 مستند إلكتروني و20 تدقيق و20 رسالة،
+     وبيانات مزامنة/حقول فاضية/أسماء مكررة يمكن اشتقاقها. لا نقصّ حركات
+     المخزون لأن الكميات محسوبة منها، ولا rev بتاعها لأنه علامة حركة عكسية. */
+  function _slimDemo(st) {
+    try {
+      var dayMs = 86400000;
+      var refMs = refDate ? Date.parse(refDate + 'T00:00:00Z') : NaN;
+      function cutoff(days) {
+        return isNaN(refMs) ? '' : new Date(refMs - days * dayMs).toISOString().slice(0, 10);
+      }
+      var cut45 = cutoff(45);
+      if (cut45) {
+        if (Array.isArray(st.att)) st.att = st.att.filter(function (a) { return String(a.date || '') >= cut45; });
+        if (Array.isArray(st.attPunch)) st.attPunch = st.attPunch.filter(function (a) { return String(a.date || '') >= cut45; });
+      }
+      function lastBy(arr, n, keyFn) {
+        if (!Array.isArray(arr) || arr.length <= n) return arr;
+        return arr.slice().sort(function (a, b) {
+          var ka = keyFn(a), kb = keyFn(b);
+          return ka < kb ? -1 : ka > kb ? 1 : (+a.id || 0) - (+b.id || 0);
+        }).slice(-n);
+      }
+      st.eiDocs = lastBy(st.eiDocs, 50, function (d) { return String(d.issuedAt || ''); });
+      st.audit = lastBy(st.audit, 20, function (d) { return String(d.at || ''); });
+      st.msgs = lastBy(st.msgs, 20, function (d) { return +d.ts || 0; });
+      (st.rxs || []).forEach(function (r) {
+        if (Array.isArray(r.lines) && r.lines.length) delete r.items; /* التطبيق بيقرا lines */
+      });
+      var docIds = {};
+      (st.doctors || []).forEach(function (d) { docIds[+d.id] = 1; });
+      (st.invoices || []).forEach(function (v) {
+        if (docIds[+v.doctor]) delete v.doctorName; /* الاسم بييجي من doctors */
+      });
+      (st.att || []).forEach(function (a) { delete a.by; });
+      (st.attPunch || []).forEach(function (p) { delete p.raw; delete p.by; delete p.at; });
+      if (cut45) (st.moves || []).forEach(function (m) {
+        if (String(m.date || '') < cut45) { delete m.qtyBefore; delete m.qtyAfter; }
+      });
+      function walk(o, top) {
+        if (!o || typeof o !== 'object') return;
+        if (Array.isArray(o)) { o.forEach(function (x) { walk(x, top); }); return; }
+        Object.keys(o).forEach(function (k) {
+          var v = o[k];
+          if (k === 'updatedAt' || k === 'updatedBy' || (k === 'rev' && top !== 'moves') ||
+              (top !== 'cfg' && (v === '' || v === null)) ||
+              ((k === 'punches' || k === 'readBy' || k === 'docs') && Array.isArray(v) && !v.length)) {
+            delete o[k];
+          } else walk(v, top);
+        });
+      }
+      Object.keys(st).forEach(function (top) { walk(st[top], top); });
+    } catch (e) {}
+    return st;
+  }
   if (D.state) _hmsClean(D.state);
+  if (D.state) _slimDemo(D.state);
   if (refDate && D.state) _freshPats(D.state);
   window.__nhDemoLoad = function () {
     try {
