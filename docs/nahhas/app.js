@@ -1,8 +1,8 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1';
-const APP_VER='0.36.203';
-const APP_BUILD='2026-12-14';
+const APP_VER='0.36.204';
+const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
 /* 0.36.191: يوم موحّد — التاريخ ممكن يتخزن ISO أو dd/mm/yyyy، والمقارنة لازم تبقى على اليوم */
@@ -13,6 +13,8 @@ const dayOf=v=>{const x=String(v||'');let m=x.match(/^(\d{4})-(\d{2})-(\d{2})/);
  return x.slice(0,10)};
 const r2=x=>Math.round((+x||0)*100)/100;
 const pad2=x=>String(x).padStart(2,'0');
+/* HMS polish: وقت مخزن ناقص صفر (11:0) يتعرض دايمًا HH:MM */
+const fmtTime=v=>{const m=String(v==null?'':v).trim().match(/^(\d{1,2}):(\d{1,2})(?::\d{1,2})?$/);return m?pad2(m[1])+':'+pad2(m[2]):String(v==null?'':v)};
 /* 0.201: في وضع العرض الساعة بتتثبّت على وقت مرجعي — الأرقام والحالات تفضل متسقة أي وقت يفتحه */
 const demoNow=()=>{try{const v=window.__NH_DEMO_NOW;if(!v)return null;const d=new Date(v);return isNaN(d.getTime())?null:d}catch(e){return null}};
 const TODAY=()=>{const d=demoNow()||new Date();return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate())};
@@ -581,7 +583,7 @@ function patTotalDue(s,pid){
 const patInvs=(s,pid)=>(s.invoices||[]).filter(v=>v.patient===+pid&&!v.pos).sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.id-a.id);
 const patAppts=(s,pid)=>(s.appts||[]).filter(a=>a.patient===+pid).sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.id-a.id);
 const todayAppts=(s,cl)=>s.appts.filter(a=>a.date===TODAY()&&(cl?(+a.clinic===+cl):true));
-const waitingList=(s,cl)=>todayAppts(s,cl).filter(a=>a.status==='waiting').sort((a,b)=>String(a.time||'').localeCompare(String(b.time||''))||a.id-b.id);
+const waitingList=(s,cl)=>todayAppts(s,cl).filter(a=>a.status==='waiting').sort((a,b)=>fmtTime(a.time).localeCompare(fmtTime(b.time))||a.id-b.id);
 const calledList=(s,cl)=>todayAppts(s,cl).filter(a=>a.status==='called');
 const item=(s,id)=>s.items.find(i=>i.id===+id);
 const stockQty=(s,id)=>r2((s.moves||[]).filter(m=>m.item===+id).reduce((t,m)=>t+(m.type==='out'?-(+m.qty||0):(+m.qty||0)),0));
@@ -1601,8 +1603,8 @@ function VAdm(id){const s=store(),a=(s.admissions||[]).find(x=>x.id===id);
  if(!a)return '<p class=hint>حالة التنويم غير موجودة. <a href="#" onclick="go(\'inpatient\');return false">رجوع</a></p>';
  const p=pat(s,a.patient),c=s.cfg;
  const meta=['ورقة تنويم رقم : <b>'+esc(a.no)+'</b>','تاريخ الدخول : '+fdate(a.dateIn)
-  +(a.status==='discharged'?' — تاريخ الخروج : '+fdate(a.dateOut)+' '+esc(a.atOut||''):''),
-  'وقت الدخول : '+esc(a.atIn||'—')+(a.nightRate?' — نوع الغرفة : '+esc(a.roomTypeName||'—')+' — سعر الليلة : '+num(a.nightRate)+' ج':''),
+  +(a.status==='discharged'?' — تاريخ الخروج : '+fdate(a.dateOut)+' '+esc(fmtTime(a.atOut)||''):''),
+  'وقت الدخول : '+esc(fmtTime(a.atIn)||'—')+(a.nightRate?' — نوع الغرفة : '+esc(a.roomTypeName||'—')+' — سعر الليلة : '+num(a.nightRate)+' ج':''),
   (a.nights||a.days?'<b>مدة الإقامة : '+nightsTxt(a.nights)+' / '+num(a.days)+' يوم</b>':'')];
  const pt='<div class=inv-pt><div>المريض : <b>'+esc(p?p.name:'—')+'</b></div>'+(p?'<div>ملف : <b>'+esc(p.no)+'</b></div>':'')
   +'<div>القسم : <b>'+esc(deptName(s,a.dept))+'</b></div><div>السرير : <b>'+esc(bedName(s,a.bed))+'</b></div>'
@@ -1643,7 +1645,7 @@ function VER(){const s=store(),_op=x=>(x.status==='waiting'||x.status==='in'||x.
  h+=list.length?'<table class=ptbl><tr><th>رقم</th><th>الاسم</th><th>الشكوى</th><th>التصنيف</th><th>الوقت</th><th>الحالة</th><th></th></tr>'
   +list.slice(0,60).map(c=>'<tr><td>'+esc(c.no)+'</td><td><b>'+esc(c.name)+'</b>'+(c.patient?' <small class=hint>ملف</small>':'')+'</td>'
    +'<td><small>'+esc(c.complaint||'—')+'</small></td><td class='+triageCls(c.triage)+'>'+esc((TRIAGE[c.triage]||'').split(' ')[0])+'</td>'
-   +'<td>'+esc(c.arrived||'')+' '+ageBadge(c.date)+'</td><td>'+(c.status==='waiting'?'في الانتظار':(c.status==='in'?'داخل الطوارئ':(c.status==='to_clinic'?'محوّل إلى العيادة':(c.status==='admitted'?'تم التنويم':(c.status==='left'?'غادر':'تم')))))+'</td>'
+   +'<td>'+esc(fmtTime(c.arrived)||'')+' '+ageBadge(c.date)+'</td><td>'+(c.status==='waiting'?'في الانتظار':(c.status==='in'?'داخل الطوارئ':(c.status==='to_clinic'?'محوّل إلى العيادة':(c.status==='admitted'?'تم التنويم':(c.status==='left'?'غادر':'تم')))))+'</td>'
    +'<td><button class="add sm" onclick="go(\'er-'+c.id+'\')">عرض</button></td></tr>').join('')+'</table>'
   :'<p class=hint>لا توجد حالات طوارئ مسجلة.</p>';
  h+='</div>';return h}
@@ -1672,7 +1674,7 @@ function VErCase(id){const s=store(),c=(s.er||[]).find(x=>x.id===id);
  const p=c.patient?pat(s,c.patient):null;
  let h='<div class=crumb><a href="#" onclick="go(\'er\');return false">← الطوارئ</a></div>'
  +'<div class="panel"><h3>🚑 حالة رقم '+esc(c.no)+'</h3>'
- +'<div class=invrow><span class=no>'+esc(c.arrived||'')+'</span><span class=m><b>'+esc(c.name)+'</b><br><small>'
+ +'<div class=invrow><span class=no>'+esc(fmtTime(c.arrived)||'')+'</span><span class=m><b>'+esc(c.name)+'</b><br><small>'
  +esc([c.age?c.age+' سنة':'',c.sex,c.phone].filter(Boolean).join(' · '))+'</small></span><b class='+triageCls(c.triage)+'>'+esc((TRIAGE[c.triage]||'').split(' — ')[0])+'</b></div>'
  +'<p class=hint>الشكوى: '+esc(c.complaint||'—')+'</p>'
  +'<p class=hint>الحالة: <b>'+(c.status==='waiting'?'في الانتظار':(c.status==='to_clinic'?'محوّل إلى العيادة':(c.status==='admitted'?'تم تنويمه في قسم':'تم')))+'</b>'
@@ -1749,7 +1751,7 @@ function VOR(){const s=store();orSeed(s);
   +'<button class="add sm grey" onclick="orAllSet()">'+(orAll?'عرض النهارده فقط':'عرض كل التواريخ')+'</button>';
 window.orAllSet=()=>{window.orAll=!window.orAll;render()};
  h+=list.length?'<table class="ptbl cards"><tr class=hrow><th>رقم</th><th>التاريخ</th><th>الوقت</th><th>المريض</th><th>العملية</th><th>الجراح</th><th>الغرفة</th><th>القيمة</th><th>الحالة</th><th></th></tr>'
-  +list.slice(0,80).map(x=>{const p=pat(s,x.patient);return '<tr><td data-l="رقم">'+esc(x.no)+'</td><td data-l="التاريخ">'+fdate(x.date)+'</td><td data-l="الوقت">'+esc(x.time||'')+'</td>'
+  +list.slice(0,80).map(x=>{const p=pat(s,x.patient);return '<tr><td data-l="رقم">'+esc(x.no)+'</td><td data-l="التاريخ">'+fdate(x.date)+'</td><td data-l="الوقت">'+esc(fmtTime(x.time)||'')+'</td>'
    +'<td data-l="المريض"><b>'+esc(p?p.name:'—')+'</b></td><td data-l="العملية"><small>'+esc(x.procedure||'')+'</small></td><td data-l="الجراح">'+esc(x.surgeon||'—')+'</td>'
    +'<td data-l="الغرفة">'+esc(x.room||'—')+'</td><td data-l="القيمة">'+num(+x.price||0)+'</td>'
    +'<td data-l="الحالة">'+(x.status==='scheduled'?'محجوز':(x.status==='done'?'تم':'ملغي'))+'</td>'
@@ -2078,7 +2080,7 @@ window.printOrBooking=id=>{
  const s=store(),x=(s.surgeries||[]).find(v=>+v.id===+id);if(!x)return;
  const p=pat(s,x.patient)||{};
  accPrint(PRINT.doc({title:'نموذج حجز عملية',sub:s.cfg.name,
-  meta:['رقم الحجز: '+esc(x.no),'التاريخ: '+fdate(x.date)+' — '+esc(x.time||''),'القسم: '+esc(x.catName||'—')],
+  meta:['رقم الحجز: '+esc(x.no),'التاريخ: '+fdate(x.date)+' — '+esc(fmtTime(x.time)||''),'القسم: '+esc(x.catName||'—')],
   body:'<table class=inv-tbl><tr><th>البيان</th><th>التفاصيل</th></tr>'
    +'<tr><td>المريض</td><td>'+esc(p.name||'—')+' — ملف '+(p.no||'—')+'</td></tr>'
    +'<tr><td>العملية</td><td>'+esc(x.procedure||'')+'</td></tr>'
@@ -2451,7 +2453,7 @@ function orConflicts(s,cand,excludeId){
   if(cand.patient&&+x.patient===+cand.patient)kinds.push('نفس المريض');
   if(!kinds.length)return;
   out.push({x:x,kinds:kinds,txt:kinds.join(' + ')+' — عملية '+(x.procedure||'')+' رقم '+(x.no||x.id)
-   +' يوم '+x.date+' من '+(x.time||'')+' إلى '+orEndTxt(x)+' ('+orDur(x)+' دقيقة)'})});
+   +' يوم '+x.date+' من '+fmtTime(x.time)+' إلى '+orEndTxt(x)+' ('+orDur(x)+' دقيقة)'})});
  return out}
 async function orConflictGate(s,cand,excludeId){
  const conf=orConflicts(s,cand,excludeId);
@@ -2824,7 +2826,7 @@ function patAdmSections(s,p){
   +'<button class="add sm" onclick="go(\'adm-'+a.id+'\')">عرض</button></div>').join(''):'<p class=hint>لا توجد تنويم.</p>';
  h+='</div>';
  h+='<div class=sec><h3>🚑 الطوارئ ('+er.length+')</h3>';
- h+=er.length?er.map(c=>'<div class=invrow><span class=no>'+esc(c.arrived||'')+'</span><span class=m><b>'+esc(c.complaint||'طوارئ')+'</b><br><small>'+fdate(c.date)+'</small></span>'
+ h+=er.length?er.map(c=>'<div class=invrow><span class=no>'+esc(fmtTime(c.arrived)||'')+'</span><span class=m><b>'+esc(c.complaint||'طوارئ')+'</b><br><small>'+fdate(c.date)+'</small></span>'
   +'<button class="add sm" onclick="go(\'er-'+c.id+'\')">عرض</button></div>').join(''):'<p class=hint>لا توجد زيارات طوارئ.</p>';
  h+='</div>';
  h+='<div class=sec><h3>🔪 العمليات ('+ors.length+')</h3>';
@@ -3376,7 +3378,7 @@ function VEmp(id){const s=store(),x=empObj(s,id);
  h+='</div>';
  h+='<div class=sec><h3>الحضور والانصراف ('+hist.length+')</h3>';
  h+=hist.length?'<table class=ptbl><tr><th>التاريخ</th><th>حضور</th><th>انصراف</th></tr>'
-  +hist.map(a=>'<tr><td>'+fdate(a.date)+'</td><td>'+esc(a.in||'—')+'</td><td>'+esc(a.out||'—')+'</td></tr>').join('')+'</table>'
+  +hist.map(a=>'<tr><td>'+fdate(a.date)+'</td><td>'+esc(fmtTime(a.in)||'—')+'</td><td>'+esc(fmtTime(a.out)||'—')+'</td></tr>').join('')+'</table>'
   :'<p class=hint>لا توجد حضور مسجل.</p>';
  h+='</div>';
  return h}
@@ -5280,12 +5282,12 @@ function VRepClinicDoc(s,m){
 
 /* 4) حركة مريض واحدة */
 function patTimeline(s,pid){const p=+pid,out=[];
- (s.appts||[]).filter(a=>+a.patient===p).forEach(a=>out.push({d:a.date,t:a.time||'',k:'🩺 زيارة',x:(clinicName(s,a.clinic)||'عيادة')+(a.doctor?' — '+docName(s,a.doctor):'')+(a.notes?' · '+a.notes:''),go:'appt-'+a.id}));
+ (s.appts||[]).filter(a=>+a.patient===p).forEach(a=>out.push({d:a.date,t:fmtTime(a.time),k:'🩺 زيارة',x:(clinicName(s,a.clinic)||'عيادة')+(a.doctor?' — '+docName(s,a.doctor):'')+(a.notes?' · '+a.notes:''),go:'appt-'+a.id}));
  (s.invoices||[]).filter(v=>+v.patient===p).forEach(v=>out.push({d:v.date,t:'',k:'🧾 فاتورة',x:'فاتورة '+v.no+' — '+num(invTotal(v))+' ج',go:'inv-'+v.id}));
  (s.pays||[]).forEach(x=>{const v=(s.invoices||[]).find(y=>y.id===x.invoice);if(v&&+v.patient===p)out.push({d:x.date,t:x.at||'',k:'💰 تحصيل',x:num(x.amt)+' ج',go:'inv-'+v.id})});
  (s.admissions||[]).filter(a=>+a.patient===p).forEach(a=>out.push({d:a.dateIn,t:'',k:'🛏 تنويم',x:deptName(s,a.dept)+' · سرير '+bedName(s,a.bed)+(a.dx?' · '+a.dx:''),go:'adm-'+a.id}));
- (s.er||[]).filter(c=>+c.patient===p).forEach(c=>out.push({d:c.date,t:c.arrived||'',k:'🚑 طوارئ',x:c.complaint||'',go:'er-'+c.id}));
- (s.surgeries||[]).filter(x=>+x.patient===p).forEach(x=>out.push({d:x.date,t:x.time||'',k:'🔪 عملية',x:x.procedure||'',go:'or-'+x.id}));
+ (s.er||[]).filter(c=>+c.patient===p).forEach(c=>out.push({d:c.date,t:fmtTime(c.arrived),k:'🚑 طوارئ',x:c.complaint||'',go:'er-'+c.id}));
+ (s.surgeries||[]).filter(x=>+x.patient===p).forEach(x=>out.push({d:x.date,t:fmtTime(x.time),k:'🔪 عملية',x:x.procedure||'',go:'or-'+x.id}));
  (s.orders||[]).filter(o=>+o.patient===p).forEach(o=>out.push({d:o.date,t:'',k:'🧪 طلب',x:ordKindTxt(o)+': '+ordItems(o),go:'order-'+o.id}));
  (s.moves||[]).filter(m=>+m.patient===p).forEach(m=>out.push({d:m.date,t:m.at||'',k:'💊 صرف دواء',x:((item(s,m.item)||{}).name||'')+' × '+num(m.qty),go:''}));
  out.sort((a,b)=>String(b.d+(b.t||'')).localeCompare(String(a.d+(a.t||''))));
@@ -8498,13 +8500,13 @@ function VAttUnmatched(){const s=store(),un=attUnmatched(s);
  h+=tbl('بصمات بدون وردية مخططة',un.noPlan,p=>{const e=(s.employees||[]).find(x=>+x.id===+p.emp)||{};
   return '<tr><td>'+esc(e.name||'—')+'</td><td>'+fdate(p.date)+'</td><td dir=ltr>'+esc(p.time)+'</td><td>'+esc(ATT_SRC[p.src]||p.src||'')+'</td></tr>'});
  h+=tbl('دخلوا ومخرجوش',un.open,a=>{const e=(s.employees||[]).find(x=>+x.id===+a.emp)||{};
-  return '<tr><td>'+esc(e.name||'—')+'</td><td>'+fdate(a.date)+'</td><td dir=ltr>'+esc(a.in||'')+'</td><td>'+esc(ATT_SRC[a.src]||'')+'</td></tr>'});
+  return '<tr><td>'+esc(e.name||'—')+'</td><td>'+fdate(a.date)+'</td><td dir=ltr>'+esc(fmtTime(a.in)||'')+'</td><td>'+esc(ATT_SRC[a.src]||'')+'</td></tr>'});
  return h+'</div>'}
 window.printAtt=()=>{const s=store(),t=TODAY(),today=(s.att||[]).filter(a=>a.date===t);
  const w=window.open('','_blank');if(!w)return warn('المتصفح منع فتح نافذة الطباعة','الطباعة');
  const body='<table class="inv-tbl"><thead><tr><th>الموظف</th><th>حضور</th><th>انصراف</th><th>الحالة</th></tr></thead><tbody>'
   +today.map(a=>{const e=(s.employees||[]).find(x=>+x.id===+a.emp)||{};
-   return '<tr><td>'+esc(e.name||'—')+'</td><td>'+esc(a.in||'—')+'</td><td>'+esc(a.out||'—')+'</td><td>'+(a.status==='present'?'حاضر':esc(a.status||''))+'</td></tr>'}).join('')+'</tbody></table>';
+   return '<tr><td>'+esc(e.name||'—')+'</td><td>'+esc(fmtTime(a.in)||'—')+'</td><td>'+esc(fmtTime(a.out)||'—')+'</td><td>'+(a.status==='present'?'حاضر':esc(a.status||''))+'</td></tr>'}).join('')+'</tbody></table>';
  w.document.write('<html dir=rtl><head><meta charset=utf-8><title>الحضور والانصراف</title><link rel=stylesheet href="style.css?v='+APP_VER+'"></head><body>'
   +PRINT.doc({title:'الحضور والانصراف — '+fdate(t),body:body})+'\n<scr'+'ipt>window.onload=function(){window.print()}</scr'+'ipt></body></html>');
  w.document.close()};
@@ -8536,7 +8538,7 @@ window.qkOpen=()=>{
  let el=document.getElementById('qk');
  if(!el){el=document.createElement('div');el.id='qk';document.body.appendChild(el)}
  el.className='qk-on';
- el.innerHTML='<div class=qk-box><input id=qk-i placeholder="اكتب اسم شاشة أو مريض (اسم / رقم ملف / تليفون)…" autocomplete=off>'
+ el.innerHTML='<div class=qk-box><input id=qk-i placeholder="شاشة أو مريض أو رقم روشتة / طلب / عملية / طوارئ…" autocomplete=off>'
   +'<div id=qk-r class=qk-res></div><div class=qk-hint>Esc للإغلاق · Enter لفتح أول نتيجة</div></div>';
  setTimeout(()=>{const i=document.getElementById('qk-i');if(i){i.focus();i.oninput=()=>qkRun(i.value);i.onkeydown=ev=>{
   if(ev.key==='Enter'){const b=document.querySelector('#qk-r .qk-row[onclick]');if(b)b.click()}
@@ -8545,22 +8547,75 @@ window.qkOpen=()=>{
 window.qkClose=()=>{const el=document.getElementById('qk');if(el){el.className='';el.innerHTML=''}};
 window.qkRun=q=>{
  const out=document.getElementById('qk-r');if(!out)return;
- const t=NZ(String(q||'').trim().toLowerCase());
- const rows=[],scRows=[];
+ const qd=String(q||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+ const t=NZ(qd.trim().toLowerCase());
+ const tKey=t.replace(/[\s\-]/g,'');
+ const rows=[],scRows=[],exactRows=[],recRows=[];
  /* 0.36.184: الفهرس بيعرض كل الشاشات، والبحث بيلاقي أي جزء من اسم الشاشة أو وصفها أو مفتاحها */
  const allScr=!t||'شاشات'.indexOf(t)>=0||'فهرس'.indexOf(t)>=0||'الشاشات'.indexOf(t)>=0;
  Object.keys(TABS).forEach(k=>{if(!canPage(k))return;
   const nm=String(TABS[k]||k),ds=String((typeof SCREEN_DESC!=='undefined'&&SCREEN_DESC[k])||'');const nmz=NZ(nm.toLowerCase()),dsz=NZ(ds.toLowerCase());
   if(allScr||nmz.indexOf(t)>=0||dsz.indexOf(t)>=0||String(k).toLowerCase().indexOf(t)>=0)
    scRows.push({t:nm,s:ds||'شاشة',go:k,ic:'▦'})});
- rows.push.apply(rows,scRows);
  if(t.length>=1){
-  const s=store(),ps=(s.patients||[]).filter(p=>!p.deleted&&patOfDoc(s,p.id)).filter(p=>{   /* HMS: نطاق الدكتور */
+  const s=store();
+  /* نطاق الدكتور بيتحسب مرة واحدة — فحص كل سجل لوحده بيقرا الحالة كل مرة وبيبطّأ البحث */
+  const _pm={};(s.patients||[]).forEach(p=>{_pm[+p.id]=p});
+  const _u=curUser();let _vis=null;
+  if(_u&&_u.role==='doctor'){
+   _vis=new Set();const _doc=curDocId();
+   const _nm=docNorm(((s.doctors||[]).find(d=>+d.id===_doc)||{}).name||'');
+   (s.patients||[]).forEach(p=>{if(p.createdBy&&p.createdBy===_u.u)_vis.add(+p.id)});
+   if(_doc){
+    (s.appts||[]).forEach(a=>{if(+a.doctor===_doc)_vis.add(+a.patient)});
+    if(_nm){
+     (s.admissions||[]).forEach(a=>{if(docNorm(a.doctor)===_nm)_vis.add(+a.patient)});
+     (s.surgeries||[]).forEach(a=>{if(docNorm(a.surgeon)===_nm)_vis.add(+a.patient)});}}
+  }
+  const patVisible=pid=>!_vis||_vis.has(+pid);
+  const hit=fields=>fields.some(f=>{const v=NZ(String(f==null?'':f).toLowerCase());
+   return v.indexOf(t)>=0||(tKey&&v.replace(/[\s\-]/g,'').indexOf(tKey)>=0)});
+  const isExact=no=>{const n=String(no||'').toLowerCase().replace(/[\s\-]/g,'');
+   const digits=n.replace(/\D/g,'');
+   return !!tKey&&(n===tKey||digits===tKey)};
+  const pushRec=(no,row)=>{(isExact(no)?exactRows:recRows).push(row)};
+  const ps=(s.patients||[]).filter(p=>!p.deleted&&patVisible(p.id)).filter(p=>{   /* HMS: نطاق الدكتور */
    const q2=NZ(String(p.name||'').toLowerCase()),no=String(p.no||''),ph=String(p.phone||'');
    return q2.indexOf(t)>=0||no.indexOf(t)>=0||ph.indexOf(t)>=0}).slice(0,8);
-  ps.forEach(p=>rows.push({t:p.name,s:'ملف '+String(p.no||'')+(p.phone?' · '+p.phone:''),go:'patient-'+p.id,ic:'👤'}))}
- out.innerHTML=rows.length?(scRows.length?'<div class=qk-row style="cursor:default"><span class=qk-s>'+scRows.length+' شاشة</span></div>':'')
-  +rows.map(r=>'<div class=qk-row onclick="qkClose();go(\''+r.go+'\')"><span class=qk-ic>'+r.ic+'</span>'
+  ps.forEach(p=>rows.push({t:p.name,s:'ملف '+String(p.no||'')+(p.phone?' · '+p.phone:''),go:'patient-'+p.id,ic:'👤'}));
+  /* HMS polish: البحث العام يلاقي السجلات برقمها — روشتات وطلبات وعمليات وطوارئ —
+     وكل نوع محكوم بصلاحية صفحته ونطاق الدكتور، والرقم المطابق تمامًا بيطلع أول نتيجة. */
+  if(canPage('pharmacy'))(s.rxs||[]).filter(r=>patVisible(r.patient))
+   .filter(r=>hit([r.no,r.id,(_pm[+r.patient]||{}).name,(_pm[+r.patient]||{}).no,r.doctor,rxStTxt(r.status)]))
+   .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||b.id-a.id).slice(0,8)
+   .forEach(r=>pushRec(r.no,{t:'روشتة '+String(r.no||r.id),
+    s:[(_pm[+r.patient]||{}).name||'—',rxStTxt(r.status),fdate(r.date)].filter(Boolean).join(' · '),
+    go:'rx-'+r.id,ic:'💊'}));
+  if(canPage('orders')||canPage('lab')||canPage('rad'))(s.orders||[])
+   .filter(o=>{const kind=(o.kind||'lab');
+    if(!canPage('orders')&&!canPage(kind))return false;
+    return patVisible(o.patient)})
+   .filter(o=>hit([o.no,o.id,(_pm[+o.patient]||{}).name,(_pm[+o.patient]||{}).no,ordItemsTxt(o),ordKindTxt2(o.kind),ordStTxt(o)]))
+   .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||b.id-a.id).slice(0,8)
+   .forEach(o=>pushRec(o.no,{t:'طلب '+ordKindTxt2(o.kind)+' '+String(o.no||o.id),
+    s:[(_pm[+o.patient]||{}).name||'—',ordItemsTxt(o),ordStTxt(o),fdate(o.date)].filter(Boolean).join(' · '),
+    go:((o.kind||'lab')==='lab'&&canPage('lab')?'lab-':'order-')+o.id,ic:(o.kind==='rad'?'🩻':'🧪')}));
+  if(canPage('or'))(s.surgeries||[]).filter(x=>patVisible(x.patient))
+   .filter(x=>hit([x.no,x.id,(_pm[+x.patient]||{}).name,(_pm[+x.patient]||{}).no,x.procedure,x.surgeon,x.room,orStTxt(x)]))
+   .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||b.id-a.id).slice(0,8)
+   .forEach(x=>pushRec(x.no,{t:'عملية '+String(x.no||x.id),
+    s:[(_pm[+x.patient]||{}).name||'—',x.procedure,orStTxt(x),fdate(x.date)+(x.time?' '+fmtTime(x.time):'')].filter(Boolean).join(' · '),
+    go:'or-'+x.id,ic:'🔪'}));
+  if(canPage('er'))(s.er||[]).filter(c=>!c.patient||patVisible(c.patient))
+   .filter(c=>hit([c.no,c.id,c.name,(_pm[+c.patient]||{}).name,(_pm[+c.patient]||{}).no,c.complaint]))
+   .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||b.id-a.id).slice(0,8)
+   .forEach(c=>pushRec(c.no,{t:'طوارئ '+String(c.no||c.id),
+    s:[c.name,c.complaint,(c.status==='waiting'?'في الانتظار':c.status==='in'?'داخل الطوارئ':c.status==='to_clinic'?'محوّل إلى العيادة':c.status==='admitted'?'تم التنويم':c.status==='left'?'غادر':'تم'),fdate(c.date)+(c.arrived?' '+fmtTime(c.arrived):'')].filter(Boolean).join(' · '),
+    go:'er-'+c.id,ic:'🚑'}));
+ }
+ const all=exactRows.concat(rows,scRows,recRows.slice(0,16));
+ out.innerHTML=all.length?(scRows.length?'<div class=qk-row style="cursor:default"><span class=qk-s>'+scRows.length+' شاشة</span></div>':'')
+  +all.map(r=>'<div class=qk-row onclick="qkClose();go(\''+r.go+'\')"><span class=qk-ic>'+r.ic+'</span>'
   +'<span class=qk-t>'+esc(r.t)+'</span><span class=qk-s>'+esc(r.s)+'</span></div>').join('')
   :'<div class=qk-row><span class=qk-s>مفيش نتيجة</span></div>'};
 let route='today',lastRoute=null;
@@ -8966,6 +9021,7 @@ function render(){
  else h=(V[route]||VToday)();
  /* 0.36.157: ترويسة ولوجو ثابتين في طباعة أي شاشة مش مستند جاهز (ملف المريض، التقارير، …) */
  if(String(h).indexOf('doc-wrap')<0){try{h='<div class="print-only-head">'+PRINT.head()+'</div>'+h}catch(e){}}
+ h+='<footer class="noprint app-version">الإصدار '+APP_VER+'</footer>';
  const app=document.getElementById('app');app.innerHTML=h;wrapTables(app);
  if(route!==lastRoute){app.classList.remove('enter');void app.offsetWidth;app.classList.add('enter');lastRoute=route}
  try{history.replaceState(null,'','#'+route)}catch(e){}}
@@ -9122,7 +9178,7 @@ function VReception(){
   const clinics=(s.clinics||[]);
   h+='<div class=sec><h3>قائمة الانتظار الحالية</h3>';
   h+=clinics.length?clinics.map(c=>{
-   const w=(s.appts||[]).filter(a=>a.date===t&&+a.clinic===+c.id&&a.status==='waiting').sort((a,b)=>String(a.time||'').localeCompare(String(b.time||'')));
+   const w=(s.appts||[]).filter(a=>a.date===t&&+a.clinic===+c.id&&a.status==='waiting').sort((a,b)=>fmtTime(a.time).localeCompare(fmtTime(b.time)));
    const cl=(s.appts||[]).filter(a=>a.date===t&&+a.clinic===+c.id&&a.status==='called');
    if(!w.length&&!cl.length)return '';
    return '<div class=qclinic><div class=qch><b>'+esc(c.name)+'</b><span class=hint>'+w.length+' في الانتظار · '+cl.length+' تحت الكشف</span></div>'
@@ -9166,11 +9222,11 @@ function VReception(){
   h+='</div>';
  } else if(recTabCur==='tom'){
   const tm=(()=>{const d=new Date();d.setDate(d.getDate()+1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')})();
-  const list=(s.appts||[]).filter(a=>a.date===tm&&a.status!=='cancelled').sort((a,b)=>String(a.time||'').localeCompare(String(b.time||'')));
+  const list=(s.appts||[]).filter(a=>a.date===tm&&a.status!=='cancelled').sort((a,b)=>fmtTime(a.time).localeCompare(fmtTime(b.time)));
   h+='<div class=sec><h3>مواعيد بكرة ('+list.length+')</h3>';
   h+=list.length?'<table class=ptbl><tr><th>الوقت</th><th>المريض</th><th>التليفون</th><th>العيادة</th><th></th></tr>'
    +list.map(a=>{const p=pat(s,a.patient)||{};
-    return '<tr><td dir=ltr>'+esc(a.time||'')+'</td><td>'+esc(p.name||'')+'</td><td dir=ltr>'+esc(p.phone||'')+'</td><td>'+esc(clinicName(s,a.clinic)||'')+'</td>'
+    return '<tr><td dir=ltr>'+esc(fmtTime(a.time)||'')+'</td><td>'+esc(p.name||'')+'</td><td dir=ltr>'+esc(p.phone||'')+'</td><td>'+esc(clinicName(s,a.clinic)||'')+'</td>'
      +'<td>'+(p.phone?'<a class="add sm" href="tel:'+esc(p.phone)+'">📞 اتصال</a> ':'')+'<button class="add sm grey" onclick="go(\'patient-'+a.patient+'\')">الملف</button></td></tr>'}).join('')+'</table>'
    :'<p class=hint>لا توجد مواعيد للغد.</p>';
   h+='</div>';
@@ -9551,7 +9607,7 @@ function docSlots(s,docId,dateStr,opts){
  if(!docWorks(s,docId,dateStr))return [];
  const taken={};
  (s.appts||[]).filter(a=>+a.doctor===+docId&&String(a.date)===String(dateStr)&&a.status!=='cancelled')
-  .forEach(a=>{taken[String(a.time||'').slice(0,5)]=1});
+  .forEach(a=>{taken[fmtTime(a.time)]=1});
  const nowMin=(()=>{const n=new Date();return n.getHours()*60+n.getMinutes()})();
  const toM=t=>{const m=String(t||'0:0').split(':');return (+m[0]||0)*60+(+m[1]||0)};
  const pad=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
@@ -9808,7 +9864,7 @@ function VPatient(id,edit){const s=store();const isNew=!id;
    if(_bd&&+_bd.pid===+p.id){
     h+='<div class=panel style="border:2px solid var(--ok);background:color-mix(in srgb,var(--ok) 8%,var(--surface))">'
      +'<b style="color:var(--ok)">✅ تم الحجز</b>'
-     +'<div class=hint style="margin:6px 0 0">العيادة: <b>'+esc(clinicName(s,_bd.clinic))+'</b> · الطبيب: <b>'+esc(_bd.doctor?docName(s,_bd.doctor):'غير محدد')+'</b> · الميعاد: <b dir=ltr>'+esc(_bd.time||'—')+'</b> · رقم الدور: <b>'+esc(_bd.no)+'</b> · '+fdate(_bd.date)+'</div>'
+     +'<div class=hint style="margin:6px 0 0">العيادة: <b>'+esc(clinicName(s,_bd.clinic))+'</b> · الطبيب: <b>'+esc(_bd.doctor?docName(s,_bd.doctor):'غير محدد')+'</b> · الميعاد: <b dir=ltr>'+esc(fmtTime(_bd.time)||'—')+'</b> · رقم الدور: <b>'+esc(_bd.no)+'</b> · '+fdate(_bd.date)+'</div>'
      +'<div class=hint style="margin-top:4px">سعر الكشف: <b>'+num(_bd.fee||0)+' ج</b></div>'
    +'<div class=fbtns style="margin-top:8px">'
      +'<button class="add sm" onclick="go(\'patient-'+p.id+'\');bookDoneClose()">📁 افتح ملف المريض</button>'
@@ -9847,7 +9903,7 @@ function VPatient(id,edit){const s=store();const isNew=!id;
   h+=patVisitSummary(s,p);
   h+='<div class=sec><h3>🩺 الزيارات والمواعيد ('+appts.length+')</h3>'
    +(appts.length?appts.slice(0,20).map(a=>'<div class=invrow><span class=no>'+fdate(a.date)+'</span><span class=m><b>'+esc(clinicName(s,a.clinic))+'</b>'
-     +(a.doctor?' · '+esc(docName(s,a.doctor)):'')+'<br><small>'+esc(a.time||'')+' · '+esc(stName(a.status))+'</small></span>'
+     +(a.doctor?' · '+esc(docName(s,a.doctor)):'')+'<br><small>'+esc(fmtTime(a.time)||'')+' · '+esc(stName(a.status))+'</small></span>'
      +(a.status==='cancelled'?'':'<button class="add sm" onclick="apptEdit('+a.id+')">✏ تعديل الميعاد</button>')
      +'<button class="add sm grey" onclick="go(\'queue\')">قائمة الانتظار</button></div>').join(''):'<p class=hint>لا توجد زيارات.</p>')+'</div>';
   h+='<div class=sec><h3>🧾 الفواتير ('+invs.length+')</h3>'
@@ -10110,21 +10166,21 @@ function VQueue(){const s=store();
  /* قائمة الانتظار */
  h+='<div class=sec><h3>🔔 بياناته ('+called.length+')</h3>'
   +(called.length?called.map(a=>{const pp=pat(s,a.patient);
-   return '<div class="qrow called"><span class=qno>#'+esc(a.no)+'</span><span class=m><b>'+esc(pp?pp.name:'')+'</b><br><small>'+esc(a.time||'')+(a.doctor?' · '+esc(docName(s,a.doctor)):'')+'</small></span>'
+   return '<div class="qrow called"><span class=qno>#'+esc(a.no)+'</span><span class=m><b>'+esc(pp?pp.name:'')+'</b><br><small>'+esc(fmtTime(a.time)||'')+(a.doctor?' · '+esc(docName(s,a.doctor)):'')+'</small></span>'
    +'<button class="add sm" onclick="apptDone('+a.id+')">✅ تم الكشف</button><button class="add sm grey" onclick="apptTicket('+a.id+')">🎫 تذكرة</button><button class="add sm grey" onclick="apptCancel('+a.id+')">🚫 إلغاء</button></div>'}).join('')
   :'<p class=hint>لا يوجد أحد بياناته الآن.</p>')+'</div>';
  h+='<div class=sec><h3>⏳ مستنيين ('+waiting.length+')</h3>'
   +(waiting.length?'<button class="add qnext" onclick="callNext()">🔔 استدعاء الذي بعده</button>'
    +waiting.map((a,i)=>{const pp=pat(s,a.patient);
     return '<div class=qrow><span class=qno>#'+esc(a.no)+'</span><span class=m><b>'+esc(pp?pp.name:'')+'</b>'
-    +(a.notes?'<br><small>'+esc(a.notes)+'</small>':'')+'<br><small>'+esc(a.time||'')+(a.doctor?' · '+esc(docName(s,a.doctor)):'')+'</small></span>'
+    +(a.notes?'<br><small>'+esc(a.notes)+'</small>':'')+'<br><small>'+esc(fmtTime(a.time)||'')+(a.doctor?' · '+esc(docName(s,a.doctor)):'')+'</small></span>'
     +'<button class="add sm" onclick="apptCall('+a.id+')">استدعاء</button>'
     +'<button class="add sm grey" onclick="apptTicket('+a.id+')">🎫 تذكرة</button>'
     +'<button class="add sm grey" onclick="go(\'patient-'+a.patient+'\')">الملف</button>'
     +'<button class="add sm grey" onclick="apptCancel('+a.id+')">🚫 إلغاء</button></div>'}).join('')
    :'<p class=hint>لا يوجد أحد في الانتظار.</p>')+'</div>';
  if(done.length)h+='<div class=sec><h3>✅ تم الكشف ('+done.length+')</h3>'
-  +done.map(a=>{const pp=pat(s,a.patient);return '<div class="qrow done"><span class=qno>#'+esc(a.no)+'</span><span class=m><b>'+esc(pp?pp.name:'')+'</b><br><small>'+esc(a.time||'')+'</small></span>'
+  +done.map(a=>{const pp=pat(s,a.patient);return '<div class="qrow done"><span class=qno>#'+esc(a.no)+'</span><span class=m><b>'+esc(pp?pp.name:'')+'</b><br><small>'+esc(fmtTime(a.time)||'')+'</small></span>'
    +(canAct('invNew')?'<button class="add sm" onclick="invFromVisit('+a.id+')">🧾 فاتورة</button>':'')+'</div>'}).join('')+'</div>';
  if(canc.length)h+='<p class=hint>ملغي اليوم: '+canc.length+'</p>';
  return h}
@@ -10341,12 +10397,12 @@ window.bookSave=async ev=>{ev.preventDefault();if(!bookPid)return;
   const sl=docSlots(s,_doc,date,{includePast:true});
   const freeOk=(canPage('settings')||isAdmin())&&((s.cfg||{}).freeBooking!==false);
   if(!freeOk&&docWorks(s,_doc,date)&&sl.indexOf(_time)<0){
-   const clash=(s.appts||[]).some(x=>+x.doctor===_doc&&String(x.date)===date&&String(x.time||'').slice(0,5)===_time&&x.status!=='cancelled');
+   const clash=(s.appts||[]).some(x=>+x.doctor===_doc&&String(x.date)===date&&fmtTime(x.time)===_time&&x.status!=='cancelled');
    return warn(clash?docName(s,_doc)+' محجوز في الميعاد ده — اختار ميعاد تاني.':'الميعاد '+_time+' مش من شيفت '+docName(s,_doc)+' — اختار من الشرائح المتاحة.',clash?'ميعاد محجوز':'خارج الشيفت');
   }
   if(!docWorks(s,_doc,date))return warn(docName(s,_doc)+' مش شغال يوم '+fdate(date)+' — اختار طبيب تاني أو يوم تاني.','إجازة');
   /* 0.36.158: المسار الحر للمدير كمان بيمنع تكرار نفس الدكتور في نفس الوقت من غير تأكيد صريح */
-  if(freeOk){const _clash=(s.appts||[]).filter(x=>+x.doctor===_doc&&String(x.date)===date&&String(x.time||'').slice(0,5)===_time&&x.status!=='cancelled');
+  if(freeOk){const _clash=(s.appts||[]).filter(x=>+x.doctor===_doc&&String(x.date)===date&&fmtTime(x.time)===_time&&x.status!=='cancelled');
    if(_clash.length){const _p=pat(s,_clash[0].patient)||{};
     if(!(await ask(docName(s,_doc)+' عنده حجز في الوقت ده ('+_time+') للمريض '+(_p.name||'—')+'. لو كمّلت هيبقى عند الدكتور حجزين في نفس الوقت.','تعارض في الميعاد','كمّل برغم التعارض')))return
     window.__apptOverlap=true /* 0.36.171: تأكيد صريح — السيرفر بيسمح بالتعارض المسجّل */}}
@@ -10379,12 +10435,12 @@ window.apptEdit=async id=>{
  if(dopt===null)return;
  const nd=(docs.find(x=>x.name===String(dopt).replace(' — في إجازة',''))||{}).id||a.doctor;
  if(nd&&!docWorks(s,nd,d))return warn(docName(s,nd)+' في إجازة يوم '+fdate(d)+' — اختار دكتور تاني أو يوم تاني.','إجازة');
- const clash=(s.appts||[]).filter(x=>+x.id!==+a.id&&+x.doctor===+nd&&String(x.date)===d&&String(x.time||'').slice(0,5)===nt&&x.status!=='cancelled');
+ const clash=(s.appts||[]).filter(x=>+x.id!==+a.id&&+x.doctor===+nd&&String(x.date)===d&&fmtTime(x.time)===nt&&x.status!=='cancelled');
  if(clash.length){
   const p0=pat(s,clash[0].patient)||{};
   if(!(await ask(docName(s,nd)+' عنده حجز في الوقت ده ('+nt+') للمريض '+(p0.name||'—')+'. لو كمّلت هيبقى عند الدكتور حجزين في نفس الوقت.','تعارض في الميعاد','كمّل برغم التعارض')))return}
  if(String(d)===TODAY()&&nt<=NOWT())return warn('الوقت ده عدّى ('+nt+') — اختار وقت جاي.','ميعاد عدّى');
- const oldDate=String(a.date||''),old=String(a.time||'')+' · '+docName(s,a.doctor);
+ const oldDate=String(a.date||''),old=fmtTime(a.time)+' · '+docName(s,a.doctor);
  a.date=d;a.time=nt;a.doctor=+nd||0;a.editedAt=NOWT();a.editedBy=(curUser()||{}).name||'';
  try{AUD('edit','حجز',a.id,'تعديل ميعاد الحجز '+esc(a.no||a.id)+' من '+fdate(oldDate)+' '+old+' إلى '+fdate(d)+' '+nt+' · '+docName(s,nd))}catch(e){}
  if(window.bookDone&&+window.bookDone.id===+a.id){window.bookDone.date=d;window.bookDone.time=nt;window.bookDone.doctor=+nd||0}
@@ -10410,7 +10466,7 @@ window.apptTicket=id=>{
  const pp=pat(s,a.patient);
  const tno=apptTno(s,a);
  save(s);
- const when=(a.date||TODAY())+' '+String(a.time||'');
+ const when=(a.date||TODAY())+' '+fmtTime(a.time);
  const body='<div style="text-align:center;margin:8mm 0 6mm">'
   +'<div style="font-size:12pt;color:#5a6b86">رقم التذكرة</div>'
   +'<div style="font-size:58pt;font-weight:800;letter-spacing:3px;direction:ltr;font-family:Consolas,monospace">'+esc(tno)+'</div>'
@@ -10477,7 +10533,7 @@ window.apptCancel=async id=>{const s=store(),a=s.appts.find(x=>x.id===id);if(!a)
   if(!hasSwal()){ if(!confirm('إلغاء الحجز؟'))return; }
   else{
    const r=await SA().fire({icon:'question',title:'إلغاء الحجز؟',
-    html:'هيتلغى حجز <b>'+esc((pat(s,a.patient)||{}).name||'')+'</b> الساعة <b dir=ltr>'+esc(String(a.time||''))+'</b>.',
+    html:'هيتلغى حجز <b>'+esc((pat(s,a.patient)||{}).name||'')+'</b> الساعة <b dir=ltr>'+esc(fmtTime(a.time))+'</b>.',
     input:'text',inputPlaceholder:'سبب الإلغاء (اختياري)',showCancelButton:true,
     confirmButtonText:'الغي الحجز',cancelButtonText:'رجوع'});
    if(!r.isConfirmed)return;
@@ -10804,7 +10860,7 @@ function VInvCore(id){const s=store(),c=s.cfg,v=s.invoices.find(x=>x.id===id);
    +'<div>القسم : <b>'+esc(deptName(s,adm.dept))+'</b></div>'
    +'<div>السرير : <b>'+esc(bedName(s,adm.bed))+'</b>'+(adm.roomTypeName?' — '+esc(adm.roomTypeName):'')+'</div>'
    +(adm.doctor?'<div>الطبيب المعالج : <b>'+esc(adm.doctor)+'</b></div>':'')
-   +'<div>دخول : '+fdate(adm.dateIn)+' '+esc(adm.atIn||'')+' — خروج : '+(adm.dateOut?fdate(adm.dateOut)+' '+esc(adm.atOut||''):'لم يخرج')+'</div>'
+   +'<div>دخول : '+fdate(adm.dateIn)+' '+esc(fmtTime(adm.atIn)||'')+' — خروج : '+(adm.dateOut?fdate(adm.dateOut)+' '+esc(fmtTime(adm.atOut)||''):'لم يخرج')+'</div>'
    +((adm.nights||adm.days)?'<div>مدة الإقامة : <b>'+num(adm.nights)+' ليلة / '+num(adm.days)+' يوم</b></div>':'')
    +'</div>'):'';
  const lk=(window.__lockInv&&+window.__lockInv.id===+id)?('<div class=lockban>🔒 هذه الفاتورة مفتوحة الآن عند <b>'+esc(window.__lockInv.by||'')+'</b> — أي تعديل قد يتعارض مع تعديله.</div>'):'';
@@ -11305,6 +11361,7 @@ function VRx(id){const s=store(),rx=rxObj(s,id);
  if(!rx)return '<p class=hint>الروشتة غير موجودة. <a href="#" onclick="go(\'pharmacy\');return false">رجوع</a></p>';
  const p=rxPat(s,rx),inv=rx.invoice?invById(s,rx.invoice):null;
  const canDisp=canAct('rxDispense')&&(rx.status==='new'||rx.status==='partial');
+ const _aw=allergyLineWarnings(s,rx.patient,rx.lines||[]);
  let h='<div class=crumb><a href="#" onclick="go(\'pharmacy\');return false">← الصيدلية</a></div>'
   +'<div class=mtop><h3>📝 روشتة رقم '+esc(rx.no||rx.id)+'</h3>'
   +'<button class="add sm grey" onclick="printRx('+rx.id+')">'+ICO.printer+' طباعة الروشتة</button>'
@@ -11322,7 +11379,9 @@ function VRx(id){const s=store(),rx=rxObj(s,id);
   h+='<form class=fcard onsubmit="rxDispenseSave(event,'+rx.id+')"><h3>صرف الروشتة</h3>'
    +'<table class=ptbl><tr><th>صرف</th><th>الدواء</th><th>الجرعة</th><th>التكرار</th><th>المطلوب</th><th>المتاح</th><th>الكمية</th><th>السعر</th></tr>'
    +(rx.lines||[]).map((l,i)=>{const av=l.item?stockQty(s,l.item):0;const it=l.item?item(s,l.item):null;
-    return '<tr><td><input type=checkbox name=ln'+i+' checked'+(l.item?'':' disabled')+'></td><td>'+esc(l.drug)+(l.item?'':' <small class=hint>(ليس من المخزون)</small>')+'</td>'
+    const _w=_aw.lines[i]||[];
+    return '<tr'+(_w.length?' class=rx-alert-row':'')+'><td><input type=checkbox name=ln'+i+((_w.length||!l.item)?'':' checked')+(l.item?'':' disabled')+(_w.length?' aria-label="تحذير: '+esc(_w.join(' — '))+'"':'')+'></td><td>'+esc(l.drug)+(l.item?'':' <small class=hint>(ليس من المخزون)</small>')
+    +(_w.length?'<div class=rx-line-warn>⚠️ '+_w.map(esc).join('<br>⚠️ ')+'<br>مش متعلم عليه — لو علّمت عليه الصرف هيطلب سبب تجاوز مكتوب.</div>':'')+'</td>'
     +'<td>'+esc(l.dose||'')+'</td><td>'+esc(l.freq||'')+'</td><td>'+num(l.qty)+'</td>'
     +'<td'+(l.item&&av<l.qty?' class=over':'')+'>'+(l.item?num(av):'—')+'</td>'
     +'<td><input name=qty'+i+' type=number min=1 step=1 value="'+l.qty+'" style="max-width:80px"'+(l.item?'':' disabled')+'></td>'
@@ -11331,7 +11390,9 @@ function VRx(id){const s=store(),rx=rxObj(s,id);
    +'<div class=fbtns><button class=add>💾 صرف + فاتورة</button></div></form>';
  }else{
   h+='<div class=sec><h3>💊 الأدوية</h3><table class=ptbl><tr><th>الدواء</th><th>الجرعة</th><th>التكرار</th><th>أيام</th><th>العدد</th></tr>'
-   +(rx.lines||[]).map(l=>'<tr><td>'+esc(l.drug)+'</td><td>'+esc(l.dose||'')+'</td><td>'+esc(l.freq||'')+'</td><td>'+esc(l.days||'')+'</td><td>'+num(l.qty)+'</td></tr>').join('')+'</table></div>';
+   +(rx.lines||[]).map((l,i)=>{const _w=_aw.lines[i]||[];
+    return '<tr'+(_w.length?' class=rx-alert-row':'')+'><td>'+esc(l.drug)
+    +(_w.length?'<div class=rx-line-warn>⚠️ '+_w.map(esc).join('<br>⚠️ ')+'</div>':'')+'</td><td>'+esc(l.dose||'')+'</td><td>'+esc(l.freq||'')+'</td><td>'+esc(l.days||'')+'</td><td>'+num(l.qty)+'</td></tr>'}).join('')+'</table></div>';
  }
  return h}
 /* 0.36.21: تحذير التداخل الدوائي والبدائل (قائمة يضبطها الصيدلي + تحذير تكرار نفس المادة الفعالة) */
@@ -11350,9 +11411,9 @@ function ddiCheck(s,lines){
    const hit=pairs.find(p=>{const x=_n(p.a),y=_n(p.b);
     return (_like(a,x)&&_like(b,y))||(_like(a,y)&&_like(b,x))
       ||(_ia&&_like(_ia,x)&&_ib&&_like(_ib,y))||(_ia&&_like(_ia,y)&&_ib&&_like(_ib,x))});
-  if(hit)out.push({kind:'ddi',txt:'تداخل بين '+lines[i].drug+' و '+lines[j].drug+(hit.note?' — '+hit.note:'')});
+  if(hit)out.push({kind:'ddi',i:i,j:j,txt:'تداخل بين '+lines[i].drug+' و '+lines[j].drug+(hit.note?' — '+hit.note:'')});
   const ia=itemIng(s,lines[i].item),ib=itemIng(s,lines[j].item);
-  if(ia&&ib&&ia===ib)out.push({kind:'dup',txt:'نفس المادة الفعالة في '+lines[i].drug+' و '+lines[j].drug+' ('+ia+')'});
+  if(ia&&ib&&ia===ib)out.push({kind:'dup',i:i,j:j,txt:'نفس المادة الفعالة في '+lines[i].drug+' و '+lines[j].drug+' ('+ia+')'});
  }
  return out}
 window.ddiAdd=async()=>{const s=store();if(!canAct('rxDispense'))return noPerm('rxDispense');
@@ -16891,27 +16952,37 @@ function patAllergyState(s,pid){
  try{list=medOf(s,pid,'allergies')}catch(e){
   list=(s.allergies||[]).filter(a=>+a.patient===+pid&&!a.canceled&&a.substance)}
  return {list:list,sealed:sealed.length,locked:!!(sealed.length&&typeof vIsLocked==='function'&&vIsLocked())}}
-function allergyWarnings(s,pid,lines){
- const st=patAllergyState(s,pid),out=[];
- (lines||[]).forEach(l=>{
-  const drug=String(l.drug||l.name||'').trim();if(!drug)return;
-  const ing=l.item?itemIng(s,l.item):String(l.ing||'').trim().toLowerCase();
+function allergyLineWarnings(s,pid,lines){
+ const st=patAllergyState(s,pid),ls=lines||[],out=ls.map(()=>[]);
+ const drugOf=l=>String(l.drug||l.name||'').trim();
+ const ingOf=l=>l.item?itemIng(s,l.item):String(l.ing||'').trim().toLowerCase();
+ ls.forEach((l,i)=>{
+  const drug=drugOf(l);if(!drug)return;
+  const ing=ingOf(l);
   allergyHit(st.list,drug+' '+ing).forEach(a=>{
-   out.push('حساسية: «'+drug+'»'+(ing?' (المادة الفعالة: '+ing+')':'')
+   out[i].push('حساسية: «'+drug+'»'+(ing?' (المادة الفعالة: '+ing+')':'')
     +' ↔ حساسية مسجلة من '+a.substance+(a.severity?' ('+a.severity+')':'')
     +(a.reaction?' — رد الفعل: '+a.reaction:''))})});
- const seenIng={},seenDrug={};
- (lines||[]).forEach(l=>{
-  const drug=String(l.drug||l.name||'').trim();if(!drug)return;
-  const ing=l.item?itemIng(s,l.item):String(l.ing||'').trim().toLowerCase();
-  if(ing&&seenIng[ing]&&seenIng[ing]!==drug)out.push('تكرار علاجي: '+seenIng[ing]+' و '+drug+' نفس المادة الفعالة ('+ing+')');
-  else if(ing)seenIng[ing]=drug;
-  const dk=drug.toLowerCase();
-  if(seenDrug[dk])out.push('تكرار علاجي: «'+drug+'» مكرر في نفس الصرف');
-  seenDrug[dk]=1});
- try{ddiCheck(s,(lines||[]).map(l=>({drug:String(l.drug||l.name||''),item:l.item})))
-  .forEach(w=>{if(w.kind==='ddi')out.push('تداخل دوائي: '+w.txt)})}catch(e){}
- return {state:st,warnings:out}}
+ /* تكرار علاجي: نفس الدواء أو نفس المادة الفعالة أو نفس العِيلة الدوائية — السطرين بيتعلّموا */
+ const famOf=l=>{const txt=(drugOf(l)+' '+ingOf(l)).toLowerCase();
+  return ALLER_GROUPS.findIndex(g=>g.some(k=>txt.includes(k.toLowerCase())))};
+ for(let i=0;i<ls.length;i++)for(let j=i+1;j<ls.length;j++){
+  const a=drugOf(ls[i]),b=drugOf(ls[j]);if(!a||!b)continue;
+  const ia=ingOf(ls[i]),ib=ingOf(ls[j]);let why='';
+  if(a.toLowerCase()===b.toLowerCase())why='تكرار علاجي: «'+a+'» مكرر في نفس الصرف';
+  else if(ia&&ib&&ia===ib)why='تكرار علاجي: '+a+' و '+b+' نفس المادة الفعالة ('+ia+')';
+  else{const fa=famOf(ls[i]),fb=famOf(ls[j]);
+   if(fa>=0&&fa===fb)why='تكرار علاجي: '+a+' و '+b+' من نفس العِيلة الدوائية'}
+  if(why){out[i].push(why);out[j].push(why)}}
+ try{ddiCheck(s,ls.map(l=>({drug:drugOf(l),item:l.item})))
+  .forEach(w=>{if(w.kind!=='ddi')return;const msg='تداخل دوائي: '+w.txt;
+   if(out[w.i])out[w.i].push(msg);if(out[w.j])out[w.j].push(msg)})}catch(e){}
+ if(st.locked)ls.forEach((l,i)=>{if(drugOf(l))out[i].push('الخزنة الطبية مقفولة — افتحها قبل الصرف عشان فحص الحساسية يشتغل')});
+ const flat=[];out.forEach(ws=>ws.forEach(w=>{if(flat.indexOf(w)<0)flat.push(w)}));
+ return {state:st,lines:out,warnings:flat}}
+function allergyWarnings(s,pid,lines){
+ const r=allergyLineWarnings(s,pid,lines);
+ return {state:r.state,warnings:r.warnings}}
 async function allergyGate(s,pid,lines,ctx){
  if(!pid||+pid<0)return {ok:true,warnings:[]};
  const r=allergyWarnings(s,pid,lines);
@@ -19329,10 +19400,10 @@ function VReception(){
  appts.forEach(a=>{const c=(s.clinics||[]).find(x=>+x.id===+a.clinic)||{};const k=c.name||'بدون عيادة';byClinic[k]=(byClinic[k]||0)+1});
  h+='<div class=sec><h3>المواعيد النهاردة</h3>'
   +(appts.length?'<table class="ptbl cards"><tr class=hrow><th>الوقت</th><th>المريض</th><th>العيادة</th><th>الحالة</th><th></th></tr>'
-   +appts.slice().sort((a,b)=>String(a.time||'').localeCompare(String(b.time||''))).slice(0,30).map(a=>{
+   +appts.slice().sort((a,b)=>fmtTime(a.time).localeCompare(fmtTime(b.time))).slice(0,30).map(a=>{
     const p=pat(s,a.patient)||{},c=(s.clinics||[]).find(x=>+x.id===+a.clinic)||{};
     const stt=String(a.status||'');
-    return '<tr><td data-l="الوقت">'+esc(a.time||'—')+'</td><td data-l="المريض"><b>'+esc(p.name||'—')+'</b></td>'
+    return '<tr><td data-l="الوقت">'+esc(fmtTime(a.time)||'—')+'</td><td data-l="المريض"><b>'+esc(p.name||'—')+'</b></td>'
     +'<td data-l="العيادة">'+esc(c.name||'—')+'</td>'
     +'<td data-l="الحالة">'+esc(stt==='done'?'خلص':(stt==='in'?'داخل':(stt==='cancel'?'ملغي':(isWait(a)?'مستني':'مستني'))))+'</td>'
     +'<td><button class="add sm grey" onclick="go(\'patient-'+a.patient+'\')">الملف</button></td></tr>'}).join('')+'</table>'
