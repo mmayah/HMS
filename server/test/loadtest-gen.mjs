@@ -384,6 +384,32 @@ for (const k of Object.keys(D)) {
   if (Array.isArray(D[k])) put(k, clone(D[k]).map(strip));
 }
 
+/* شات ظاهر للتجربة: جروب المستشفى + جروب قسم + محادثة خاصة بين حسابات الاختبار */
+{
+  const emp = id => employees.find(e => +e.id === id) || {};
+  const groups = S.chatGroups || (S.chatGroups = []);
+  const allG = groups.find(g => g.kind === 'all') || { id: 1000001, name: 'كل المستشفى', kind: 'all', members: [], by: 'النظام', created: TODAY };
+  if (!groups.includes(allG)) groups.push(allG);
+  allG.name = 'كل المستشفى';
+  const deptG = groups.find(g => g.kind === 'dept' && /تمريض/.test(g.name)) ||
+    { id: 1000010, name: 'التمريض', kind: 'dept', dept: 'التمريض', members: [], by: 'النظام', created: TODAY };
+  if (!groups.includes(deptG)) groups.push(deptG);
+  const msgs = S.msgs || (S.msgs = []);
+  let mid = Math.max(1000000, ...msgs.map(m => +m.id || 0));
+  const base = Date.parse(TODAY + 'T12:00:00');
+  const addMsg = (thr, from, text, minsAgo, readBy) => msgs.push({
+    id: ++mid, thr, from, fromName: emp(from).name || '', text,
+    at: new Date(base - minsAgo * 60000).toTimeString().slice(0, 5),
+    ts: base - minsAgo * 60000, kind: 'msg', readBy: readBy || [from], rev: 1
+  });
+  addMsg('g:' + allG.id, 1000002, 'صباح الخير يا جماعة — اجتماع الورديات الساعة ٢ في قاعة الاجتماعات.', 180, [1000002, 1000019, 1000012]);
+  addMsg('g:' + allG.id, 1000019, 'تمام يا فندم، الاستقبال جاهز وقائمة العيادات اتحدثت.', 165, [1000019, 1000002]);
+  addMsg('g:' + deptG.id, 1000012, 'تسليم الوردية: حالة غرفة ٣٠٢ مستقرة والعلامات اتسجلت.', 90, [1000012]);
+  const dm = 'd:' + [1000012, 1000019].sort((a, b) => String(a).localeCompare(String(b))).map(encodeURIComponent).join('~');
+  addMsg(dm, 1000019, 'أستاذة سارة، مريض العيادة اللي اتحول للداخلي وصل عندكم؟', 45, [1000019, 1000012]);
+  addMsg(dm, 1000012, 'وصل وتم تسكينه، شكرًا يا أستاذة هدى.', 40, [1000012]);
+}
+
 /* ---------- كتابة القاعدة ---------- */
 const db = new DatabaseSync(DBF);
 db.exec('PRAGMA journal_mode=WAL');
@@ -434,20 +460,21 @@ insDoc.run('PATNO', 0, N_PAT);
 
 /* مستخدمو اختبار فقط */
 const pbk = (pw, salt) => crypto.pbkdf2Sync(pw, salt, 150000, 32, 'sha256').toString('hex');
-const mkUser = (u, name, role, pages, acts) => {
+const mkUser = (u, name, role, pages, acts, empId) => {
   const salt = crypto.randomBytes(16).toString('hex');
-  return { u, name, role, perm: { pages, acts }, disabled: false, salt, hash: pbk(LOADTEST_PASS, salt), created: new Date().toISOString() };
+  return { u, name, role, empId, perm: { pages, acts }, disabled: false, salt, hash: pbk(LOADTEST_PASS, salt), created: new Date().toISOString() };
 };
 const users = [
-  mkUser('admin', 'مدير اختبار الحمل', 'admin', [], []),
-  mkUser('reception', 'استقبال اختبار', 'reception',
-    ['today', 'patients', 'queue', 'inpatient', 'board', 'er', 'orders', 'invoices'],
-    ['patientEdit', 'invNew', 'collect', 'erIntake', 'orderAdd', 'chargeAdd', 'admit']),
-  mkUser('cashier', 'خزينة اختبار', 'cashier',
-    ['today', 'patients', 'invoices', 'accounts', 'banks', 'reports'],
-    ['collect', 'expense', 'closeDay', 'invNew', 'cashEdit', 'refund']),
-  mkUser('nurse', 'تمريض اختبار', 'nursing',
-    ['today', 'inpatient', 'nursing', 'board', 'patients'], ['admit', 'noteAdd', 'vitalAdd'])
+  mkUser('admin', 'م. محمد النحاس', 'admin', [], [], 1000002),
+  mkUser('reception', 'أ. هدى مصطفى كامل', 'reception',
+    ['today', 'chat', 'patients', 'queue', 'inpatient', 'board', 'er', 'orders', 'invoices'],
+    ['chatUse', 'patientEdit', 'invNew', 'collect', 'erIntake', 'orderAdd', 'chargeAdd', 'admit'], 1000019),
+  mkUser('cashier', 'أ. محمود سعيد إبراهيم', 'cashier',
+    ['today', 'chat', 'patients', 'invoices', 'accounts', 'banks', 'reports'],
+    ['chatUse', 'collect', 'expense', 'closeDay', 'invNew', 'cashEdit', 'refund'], 1000018),
+  mkUser('nurse', 'أ. سارة عبد الله', 'nurse',
+    ['today', 'chat', 'inpatient', 'nursing', 'board', 'patients'],
+    ['chatUse', 'admit', 'noteAdd', 'vitalAdd', 'medGive', 'handover'], 1000012)
 ];
 const insUser = db.prepare('INSERT INTO users(u,json) VALUES(?,?)');
 for (const u of users) insUser.run(u.u, JSON.stringify(u));

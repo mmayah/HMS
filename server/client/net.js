@@ -945,6 +945,8 @@
     /* 0.36.134: قفل السجل المفتوح للتعديل */
     lock: function (coll, id) { return req('/api/lock', { method: 'POST', body: JSON.stringify({ coll: coll, id: id }) }).catch(function () { return null; }); },
     unlock: function (coll, id) { return req('/api/unlock', { method: 'POST', body: JSON.stringify({ coll: coll, id: id }) }).catch(function () { return null; }); },
+    /* حضور الشات: [{u,name,role,empId,chatId,last}] لجلسات آخر ١٥٠ ثانية — [] عند أي خطأ/أوفلاين */
+    presence: async function () { try { var r = await req('/api/presence', { timeout: 8000 }); return (r && r.users) || []; } catch (e) { return []; } },
 
     /* 0.10.0 — تحديث البرنامج */
     hello: async function () { return await req('/api/hello', { timeout: 6000 }); },

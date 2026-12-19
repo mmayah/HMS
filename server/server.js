@@ -204,9 +204,14 @@ db.exec(`CREATE TRIGGER IF NOT EXISTS chg_rec_i AFTER INSERT ON rec
 db.exec(`CREATE TRIGGER IF NOT EXISTS chg_rec_u AFTER UPDATE ON rec
   WHEN NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
   BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES(NEW.coll,NEW.id,'up',NEW.json,CAST(strftime('%s','now') AS INTEGER)*1000); END`);
-db.exec(`CREATE TRIGGER IF NOT EXISTS chg_rec_d AFTER DELETE ON rec
+/* حذف الشات بيحتفظ بالصف القديم في سجل التغييرات عشان الدلتا تفلتر الحذف
+   على الطرف/العضو بس (بيتشال مع تقليم chg بعد ٧ أيام زي باقي السجل). */
+db.exec(`DROP TRIGGER IF EXISTS chg_rec_d`);
+db.exec(`CREATE TRIGGER chg_rec_d AFTER DELETE ON rec
   WHEN NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
-  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES(OLD.coll,OLD.id,'del',NULL,CAST(strftime('%s','now') AS INTEGER)*1000); END`);
+  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES(OLD.coll,OLD.id,'del',
+    CASE WHEN OLD.coll IN ('msgs','chatGroups','instrs') THEN OLD.json END,
+    CAST(strftime('%s','now') AS INTEGER)*1000); END`);
 db.exec(`CREATE TRIGGER IF NOT EXISTS chg_meta_i AFTER INSERT ON meta
   WHEN NEW.k IN ('cfg','govs','_id') AND NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
   BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES('meta',0,'meta',json_object('k',NEW.k,'v',NEW.v),CAST(strftime('%s','now') AS INTEGER)*1000); END`);
@@ -1030,7 +1035,8 @@ const ACT_NAME = {
   custodyEdit: 'العهد', poRecv: 'استلام مشتريات', poNew: 'أمر شراء',
   collect: 'تحصيل مبلغ', chargeAdd: 'تحميل خدمة على حساب المريض',
   expApprove: 'اعتماد مصروف', jrnlEdit: 'تعديل قيد مرحّل', countApprove: 'اعتماد فروق جرد', periodClose: 'فتح/قفل فترة مالية',
-  eiIssue: 'الفاتورة الإلكترونية', patientEdit: 'تسجيل وتعديل بيانات المرضى'
+  eiIssue: 'الفاتورة الإلكترونية', patientEdit: 'تسجيل وتعديل بيانات المرضى',
+  chatUse: 'الشات', chatAdmin: 'إدارة مجموعات الشات', instrSend: 'إرسال تعليمات'
 };
 const DEL_ACT = {
   invoices: 'delInv', refunds: 'refund', expenses: 'expense', closings: 'closeDay', moves: 'stockEdit',
@@ -1093,6 +1099,353 @@ function _autoExpenseOk(b, r, old) {
   return cost > 0 && Math.abs(amt) <= cost * 1.02 + 1;
 }
 function _recJson(coll, id){ try { const r = st('SELECT json FROM rec WHERE coll=? AND id=?').get(String(coll), +id); return r ? JSON.parse(r.json) : null; } catch (e) { return null; } }
+/* ---------- الشات: هوية وخصوصية وإنفاذ على السيرفر ----------
+   الرسايل الخاصة مش بيانات مستشفى عامة: المدير والمطور نفسهم ما يشوفوش
+   محادثة فردية مش طرف فيها، ولا رسايل مجموعة مش عضو فيها. الفلترة هنا
+   بتتطبق في filterState وfilterRow (دلتا) على الكل، والحفظ في actViolations.
+   هوية الشات: رقم موظف (number) لو المستخدم مربوط/متطابق مع موظف،
+   وإلا 'u:<username>'. thr فردي جديد 'd:<encA>~<encB>' (encodeURIComponent
+   لكل هوية، مرتبة من العميل) والقديم 'd:<empId>-<empId>' لسه بيتم قراءته. */
+const CHAT_COLLS = ['chatGroups', 'msgs', 'instrs'];
+const CHAT_DEPT_DEFAULTS = ['استقبال', 'تمريض', 'معمل', 'صيدلية', 'حسابات', 'إدارة'];
+const CHAT_DEPT_KEYS = { 'استقبال': ['استقبال'], 'تمريض': ['تمريض', 'ممرض'], 'معمل': ['معمل', 'أشعة', 'فني'],
+  'صيدلية': ['صيدل'], 'حسابات': ['حساب', 'محاسب'], 'إدارة': ['مدير', 'إدارة', 'سكرتير'] };
+const CHAT_ROLE_DEPT = { reception: 'استقبال', nurse: 'تمريض', nursing: 'تمريض', pharmacist: 'صيدلية',
+  lab: 'معمل', radiology: 'معمل', cashier: 'حسابات', fin: 'حسابات', hr: 'إدارة', admin: 'إدارة' };
+
+function chatNormName(s) {
+  /* نفس تطبيع الواجهة بالحرف عشان الهوية ما تختلفش بين الجهاز والسيرفر */
+  let n = String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
+  n = n.replace(/\s*[—–]\s*.*$/, '').trim();
+  n = n.replace(/[\u064B-\u0652\u0670\u0640]/g, '');
+  n = n.replace(/^(أ\.|د\.|م\.|الأستاذة?|الدكتورة?|المهندسة?|أستاذة?|دكتورة?|مهندسة?)\s*/, '');
+  return n.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+/* هوية صالحة من أي حقل (from/by/members/readBy): رقم موظف أو 'u:<username>' */
+function chatIdOf(v) {
+  if (typeof v === 'number') return (Number.isInteger(v) && v > 0) ? v : null;
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (/^\d+$/.test(s)) { const n = +s; return n > 0 ? n : null; }
+    if (s.startsWith('u:') && s.length > 2) return s;
+  }
+  return null;
+}
+const chatIdEq = (a, b) => { const x = chatIdOf(a), y = chatIdOf(b); return x !== null && y !== null && String(x) === String(y); };
+function chatParseThr(thr) {
+  const t = String(thr || '');
+  if (t === 'i:all') return { kind: 'instrAll' };
+  if (t.startsWith('g:')) { const gid = +t.slice(2); return (Number.isInteger(gid) && gid > 0) ? { kind: 'group', gid: gid } : null; }
+  if (t.startsWith('d:')) {
+    const rest = t.slice(2);
+    if (rest.includes('~')) {
+      const parts = rest.split('~');
+      if (parts.length !== 2) return null;
+      let a, b;
+      try { a = chatIdOf(decodeURIComponent(parts[0])); b = chatIdOf(decodeURIComponent(parts[1])); } catch (e) { return null; }
+      return (a !== null && b !== null) ? { kind: 'dm', parts: [a, b] } : null;
+    }
+    const m = /^(\d+)-(\d+)$/.exec(rest);                        /* legacy 'd:<empId>-<empId>' */
+    if (m) return { kind: 'dm', parts: [+m[1], +m[2]] };
+  }
+  return null;
+}
+function _collRows(coll) {
+  try { return st('SELECT json FROM rec WHERE coll=?').all(String(coll)).map(r => { try { return JSON.parse(r.json); } catch (e) { return null; } }).filter(Boolean); }
+  catch (e) { return []; }
+}
+/* سياق الشات (موظفين/مجموعات/تعليمات) — من الحالة المعطاة أو من القاعدة بكاش على رقم النسخة */
+let _chatCtxCache = { ver: -1, ctx: null };
+function chatCtx(state) {
+  if (state) return { employees: state.employees || [], doctors: state.doctors || [], departments: state.departments || [],
+    groups: state.chatGroups || [], instrs: state.instrs || [] };
+  const ver = getVer();
+  if (_chatCtxCache.ctx && _chatCtxCache.ver === ver) return _chatCtxCache.ctx;
+  const ctx = { employees: _collRows('employees'), doctors: _collRows('doctors'), departments: _collRows('departments'),
+    groups: _collRows('chatGroups'), instrs: _collRows('instrs') };
+  _chatCtxCache = { ver: ver, ctx: ctx };
+  return ctx;
+}
+/* ترتيب الهوية: empId مربوط ← تطابق اسم مطبّع مع موظف نشط (وحيد) ← docId ← طبيب ← موظف بنفس الاسم ← 'u:<username>' */
+function chatIdentity(u, ctx) {
+  ctx = ctx || chatCtx();
+  const emps = (ctx.employees || []).filter(e => e && +e.id > 0);
+  const active = emps.filter(e => e.active !== false && !e.deleted);
+  if (u && u.empId != null && +u.empId > 0) {
+    const emp = emps.find(e => +e.id === +u.empId) || null;
+    return { id: +u.empId, empId: +u.empId, emp: emp };
+  }
+  const byName = (name) => {
+    const n = chatNormName(name);
+    if (!n) return null;
+    const hits = active.filter(e => chatNormName(e.name) === n);
+    return hits.length === 1 ? hits[0] : null;                  /* اسم مكرر: مش هنخمّن صاحب الرسايل */
+  };
+  let emp = byName(u && u.name);
+  if (!emp && u && u.docId != null && +u.docId > 0) {
+    const doc = (ctx.doctors || []).find(d => d && +d.id === +u.docId);
+    if (doc) emp = byName(doc.name);
+  }
+  if (emp) return { id: +emp.id, empId: +emp.id, emp: emp };
+  return { id: 'u:' + String((u && u.u) || ''), empId: null, emp: null };
+}
+let _chatIdentCache = { ver: -1, map: new Map() };
+function chatIdentityCached(u) {
+  const ver = getVer();
+  if (_chatIdentCache.ver !== ver) _chatIdentCache = { ver: ver, map: new Map() };
+  const key = [u && u.u, u && u.empId, u && u.docId, u && u.name, u && u.role].join('|');
+  let hit = _chatIdentCache.map.get(key);
+  if (!hit) {
+    if (_chatIdentCache.map.size > 64) _chatIdentCache.map.clear();
+    hit = chatIdentity(u, chatCtx());
+    _chatIdentCache.map.set(key, hit);
+  }
+  return hit;
+}
+const chatCanUse = u => hasAct(u, 'chatUse');                   /* admin/dev داخلين في hasAct */
+const chatManage = u => hasAct(u, 'chatAdmin') || (!!u && u.role === 'admin');
+const chatInstrPriv = u => hasAct(u, 'instrSend') || chatManage(u);
+function chatDeptName(v, ctx) {
+  if (v == null || v === '') return '';
+  if (typeof v === 'number' || /^\d+$/.test(String(v))) {
+    const d = ((ctx && ctx.departments) || []).find(x => x && +x.id === +v);
+    return d ? String(d.name || '') : '';
+  }
+  return String(v);
+}
+function chatDeptMatch(emp, dept, ctx) {
+  const d = chatDeptName(dept, ctx).trim();
+  if (!emp || !d) return false;
+  const j = String(emp.job || '') + ' ' + chatDeptName(emp.dept, ctx) + ' ' + chatDeptName(emp.department, ctx);
+  const k = Object.keys(CHAT_DEPT_KEYS).find(x => d.includes(x));
+  if (!k) return j.includes(d);
+  return CHAT_DEPT_KEYS[k].some(w => j.includes(w));
+}
+/* عضوية مجموعة: all = أي مستخدم شات · dept = قسم/وظيفة الموظف أو دور المستخدم ·
+   custom = قايمة الأعضاء (أرقام موظفين أو 'u:<username>'). الحذف الناعم مش بيغيّر العضوية
+   عشان صف المجموعة المحذوفة يوصل لأعضائها ويتشال من عندهم. */
+function chatGroupMember(u, ident, g, ctx) {
+  if (!g) return false;
+  if (g.kind === 'all') return true;
+  if (g.kind === 'dept') {
+    const dept = (g.dept != null && g.dept !== '') ? g.dept : g.name;
+    if (ident.emp && ident.emp.active !== false && !ident.emp.deleted && chatDeptMatch(ident.emp, dept, ctx)) return true;
+    const dn = chatDeptName(dept, ctx);
+    const rd = CHAT_ROLE_DEPT[String((u && u.role) || '')];
+    if (rd && dn.includes(rd)) return true;
+    if (dn && dn === String((u && u.role) || '')) return true;
+    return false;
+  }
+  return (Array.isArray(g.members) ? g.members : []).some(m => chatIdEq(m, ident.id));
+}
+function chatInstrVisible(u, ident, row, ctx) {
+  if (!row) return false;
+  if (chatInstrPriv(u)) return true;
+  if (chatIdEq(row.by, ident.id)) return true;                  /* صاحب التعليم يشوف تعليمه */
+  if (row.toKind === 'group' || (row.toKind !== 'all' && +row.groupId > 0)) {
+    const g = (ctx.groups || []).find(x => x && +x.id === +row.groupId);
+    return !!g && chatGroupMember(u, ident, g, ctx);
+  }
+  return true;                                                  /* toKind all: كل مستخدمي الشات */
+}
+/* صف شات واحد يتشاف ولا لأ — بتتطبق على المدير والمطور زي أي حد */
+function chatRowVisible(u, coll, row, ctx, ident) {
+  if (!row || typeof row !== 'object' || !chatCanUse(u)) return false;
+  ctx = ctx || chatCtx();
+  ident = ident || chatIdentityCached(u);
+  if (coll === 'chatGroups') {
+    if (row.kind === 'all') return true;
+    if (chatGroupMember(u, ident, row, ctx)) return true;
+    return chatManage(u);                                       /* إدارة الشات تشوف هيكل المجموعات، مش رسايلها */
+  }
+  if (coll === 'instrs') return chatInstrVisible(u, ident, row, ctx);
+  if (coll === 'msgs') {
+    const t = chatParseThr(row.thr);
+    if (!t) return false;
+    if (t.kind === 'dm') return t.parts.some(p => chatIdEq(p, ident.id));
+    if (t.kind === 'instrAll') return true;                     /* قناة التعليمات العامة */
+    const g = (ctx.groups || []).find(x => x && +x.id === t.gid);
+    if (!g) return false;
+    if (chatGroupMember(u, ident, g, ctx)) return true;
+    if (row.kind === 'instr' && +row.instr > 0) {               /* رسالة تعليم: اللي يقدر يشوف التعليم نفسه */
+      const ins = (ctx.instrs || []).find(x => x && +x.id === +row.instr);
+      if (ins) return chatInstrVisible(u, ident, ins, ctx);
+    }
+    return false;
+  }
+  return false;
+}
+/* مقارنة صفوف الشات من غير حقول التزامن (rev/updated*) */
+const _chatSkipKeys = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, _base: 1, _wn: 1 };
+function _chatCanon(v) {
+  if (Array.isArray(v)) return '[' + v.map(_chatCanon).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => !_chatSkipKeys[k]).sort()
+    .map(k => JSON.stringify(k) + ':' + _chatCanon(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+const _chatSame = (a, b) => _chatCanon(a) === _chatCanon(b);
+function _chatDiffFields(old, r, except) {
+  const keys = new Set([].concat(Object.keys(old || {}), Object.keys(r || {})));
+  const out = [];
+  for (const k of keys) {
+    if (_chatSkipKeys[k] || (except && except.includes(k))) continue;
+    if (!_chatSame(old ? old[k] : undefined, r ? r[k] : undefined)) out.push(k);
+  }
+  return out;
+}
+/* readBy: إضافة نفسي بس، من غير حذف ولا إضافة حد تاني */
+function _chatReadByOk(old, r, ident) {
+  const o = (Array.isArray(old.readBy) ? old.readBy : []).map(x => String(chatIdOf(x)));
+  if (!Array.isArray(r.readBy)) return o.length === 0;
+  const n = r.readBy.map(x => String(chatIdOf(x)));
+  if (n.some(x => x === 'null')) return false;
+  for (const x of o) if (!n.includes(x)) return false;
+  for (const x of n) if (!o.includes(x) && x !== String(ident.id)) return false;
+  return true;
+}
+/* acked: إقرارات جديدة باسمي بس، والقديمة ما بتتمسحش ولا تتعدل */
+function _chatAckOk(old, r, ident) {
+  const o = Array.isArray(old.acked) ? old.acked : [];
+  if (!Array.isArray(r.acked)) return o.length === 0;
+  const pool = r.acked.slice();
+  for (const a of o) {
+    const i = pool.findIndex(x => _chatSame(x, a));
+    if (i < 0) return false;
+    pool.splice(i, 1);
+  }
+  return pool.every(x => x && chatIdEq(x.e, ident.id));
+}
+function _chatIsDefaultSeed(r) {
+  const name = String((r && r.name) || '').trim();
+  const emptyMembers = !Array.isArray(r && r.members) || r.members.length === 0;
+  if (!emptyMembers) return false;
+  if (r.kind === 'all') return name === 'كل الموظفين';
+  if (r.kind === 'dept') return CHAT_DEPT_DEFAULTS.includes(name) &&
+    (r.dept == null || r.dept === '' || String(r.dept) === name);
+  return false;
+}
+/* عميل بيبذر المجموعات الافتراضية وهو مش شايف مجموعات الأقسام اللي مش عضو فيها:
+   البذرة المكررة بتتشال من الحفظة بهدوء بدل ما تسمّم الحفظ كله بـ403 أو تعمل مجموعة مكررة. */
+function chatDropSeedDups(u, b) {
+  const rows = (b && b.ops && b.ops.chatGroups) || [];
+  if (!rows.length || chatManage(u)) return;
+  const base = chatCtx();
+  const seen = new Set();
+  b.ops.chatGroups = rows.filter(r => {
+    if (!r || r.id == null || _recJson('chatGroups', r.id) || !_chatIsDefaultSeed(r)) return true;
+    const name = String(r.name || '').trim();
+    const exists = base.groups.some(g => g && !g.deleted &&
+      ((r.kind === 'all' && g.kind === 'all') || String(g.name || '').trim() === name));
+    const key = r.kind + '|' + name;
+    if (exists || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+/* إنفاذ حفظ الشات — بيتنادى من actViolations وبيتطبق على المدير كمان */
+function chatViolations(u, b, push) {
+  const ops = (b && b.ops) || {}, del = (b && b.del) || {};
+  if (!CHAT_COLLS.some(c => (ops[c] || []).length || (del[c] || []).length)) return;
+  const base = chatCtx();
+  const groups = new Map(), instrs = new Map();
+  for (const g of base.groups) if (g && +g.id > 0) groups.set(+g.id, g);
+  for (const g of (ops.chatGroups || [])) if (g && +g.id > 0) groups.set(+g.id, g);  /* مجموعة ورسالتها في نفس الحفظة */
+  for (const i of base.instrs) if (i && +i.id > 0) instrs.set(+i.id, i);
+  for (const i of (ops.instrs || [])) if (i && +i.id > 0) instrs.set(+i.id, i);
+  const ctx = Object.assign({}, base, { groups: Array.from(groups.values()), instrs: Array.from(instrs.values()) });
+  const ident = chatIdentity(u, base);
+  const canUse = chatCanUse(u), manage = chatManage(u), instrPriv = chatInstrPriv(u);
+
+  for (const id of (del.msgs || [])) if (!manage) push('chatAdmin', 'حذف رسالة شات — لإدارة الشات بس');
+  for (const id of (del.chatGroups || [])) if (!manage) push('chatAdmin', 'حذف مجموعة شات — لإدارة الشات بس');
+  for (const id of (del.instrs || [])) if (!instrPriv) push('instrSend', 'حذف تعليم — لصاحب صلاحية التعليمات بس');
+
+  for (const r of (ops.chatGroups || [])) {
+    if (!r || r.id == null) continue;
+    const old = _recJson('chatGroups', r.id);
+    if (old && _chatSame(old, r)) continue;
+    if (!['all', 'dept', 'custom'].includes(String(r.kind || ''))) { push('chatAdmin', 'نوع مجموعة شات غير معروف'); continue; }
+    if (manage) continue;
+    if (!old && canUse && _chatIsDefaultSeed(r)) {
+      const name = String(r.name || '').trim();
+      const exists = base.groups.some(g => g && !g.deleted &&
+        ((r.kind === 'all' && g.kind === 'all') || String(g.name || '').trim() === name));
+      if (!exists) continue;                                    /* بذر المجموعات الافتراضية أول مرة */
+    }
+    push('chatAdmin', (old ? 'تعديل' : 'إنشاء') + ' مجموعة شات — لإدارة الشات بس');
+  }
+
+  for (const r of (ops.msgs || [])) {
+    if (!r || r.id == null) continue;
+    const old = _recJson('msgs', r.id);
+    if (!old) {
+      if (!canUse) { push('chatUse', 'إرسال رسالة شات من غير صلاحية الشات'); continue; }
+      if (!chatIdEq(r.from, ident.id)) { push('chatUse', 'رسالة شات باسم حد تاني — المرسل لازم يكون انت'); continue; }
+      if (r.kind === 'instr' && !hasAct(u, 'instrSend')) { push('instrSend', 'رسالة تعليم من غير صلاحية إرسال التعليمات'); continue; }
+      const t = chatParseThr(r.thr);
+      let okThr = false;
+      if (t && t.kind === 'dm') okThr = t.parts.some(p => chatIdEq(p, ident.id));
+      else if (t && t.kind === 'group') {
+        const g = groups.get(t.gid);
+        if (g && !g.deleted) {
+          okThr = chatGroupMember(u, ident, g, ctx);
+          if (!okThr && r.kind === 'instr' && +r.instr > 0) {
+            /* صاحب التعليم يقدر يبعت رسالته لمجموعة التعليم حتى لو مش عضو فيها */
+            const ins = instrs.get(+r.instr);
+            okThr = !!ins && chatIdEq(ins.by, ident.id) &&
+              ((ins.toKind === 'group' && +ins.groupId === t.gid) || (ins.toKind === 'all' && g.kind === 'all'));
+          }
+        }
+      } else if (t && t.kind === 'instrAll' && r.kind === 'instr' && +r.instr > 0) {
+        const ins = instrs.get(+r.instr);
+        okThr = !!ins && chatIdEq(ins.by, ident.id) && ins.toKind === 'all';
+      }
+      if (!okThr) push('chatUse', 'إرسال رسالة لمحادثة أو مجموعة انت مش عضو فيها');
+      continue;
+    }
+    if (_chatSame(old, r)) continue;
+    /* تعديل رسالة: تعليمها مقروءة باسمي بس — والحذف الناعم/الاسترجاع لإدارة الشات */
+    const diff = _chatDiffFields(old, r, ['readBy']);
+    const delToggle = diff.length === 1 && diff[0] === 'deleted' && !!r.deleted !== !!old.deleted;
+    if (delToggle && manage && _chatReadByOk(old, r, ident)) continue;
+    if (!canUse) { push('chatUse', 'تعديل رسالة شات من غير صلاحية الشات'); continue; }
+    const t = chatParseThr(old.thr);
+    let participant = false;
+    if (t && t.kind === 'dm') participant = t.parts.some(p => chatIdEq(p, ident.id));
+    else if (t && t.kind === 'group') { const g = groups.get(t.gid); participant = !!g && chatGroupMember(u, ident, g, ctx); }
+    else if (t && t.kind === 'instrAll') participant = true;
+    if (!participant && old.kind === 'instr' && +old.instr > 0) {
+      const ins = instrs.get(+old.instr);
+      participant = !!ins && chatInstrVisible(u, ident, ins, ctx);
+    }
+    if (diff.length || !participant || !_chatReadByOk(old, r, ident))
+      push('chatUse', 'تعديل رسالة شات — المسموح بس تعليمها مقروءة باسمك');
+  }
+
+  for (const r of (ops.instrs || [])) {
+    if (!r || r.id == null) continue;
+    const old = _recJson('instrs', r.id);
+    if (!old) {
+      if (!hasAct(u, 'instrSend')) { push('instrSend', 'إرسال تعليم من غير صلاحية إرسال التعليمات'); continue; }
+      if (!chatIdEq(r.by, ident.id)) { push('instrSend', 'تعليم باسم حد تاني — المرسل لازم يكون انت'); continue; }
+      if (r.toKind === 'group') {
+        const g = groups.get(+r.groupId);
+        if (!g || g.deleted) push('instrSend', 'تعليم لمجموعة مش موجودة');
+      } else if (r.toKind !== 'all') push('instrSend', 'تعليم لجهة غير معروفة');
+      continue;
+    }
+    if (_chatSame(old, r)) continue;
+    if (!_chatDiffFields(old, r, ['acked']).length) {
+      if (!_chatAckOk(old, r, ident) || !chatInstrVisible(u, ident, old, ctx))
+        push('instrSend', 'إقرار تعليم — المسموح بس إقرارك انت على تعليم موجه ليك');
+      continue;
+    }
+    /* status/nudgedAt/escalatedAt/النص/الحذف الناعم: لصاحب صلاحية التعليمات، وby ما بيتغيّرش */
+    if (!instrPriv) { push('instrSend', 'تعديل تعليم — لصاحب صلاحية التعليمات بس'); continue; }
+    if (!chatIdEq(r.by, old.by)) push('instrSend', 'تغيير صاحب تعليم مسجل');
+    if (!_chatAckOk(old, r, ident)) push('instrSend', 'تعديل إقرارات تعليم — الإقرارات ما بتتمسحش ولا تتعدل');
+  }
+}
 function _priceChanged(o, n){
   if(!o || !n) return false;
   for(const f of PRICE_FIELDS) if((f in o) || (f in n)) { if((+o[f] || 0) !== (+n[f] || 0)) return true; }
@@ -1267,6 +1620,7 @@ function actViolations(u, b){
     if((coll === 'docPays' || coll === 'docRates') && !hasAct(u, 'cashEdit') && !hasAct(u, 'orManage'))
       push('cashEdit', 'مستحقات/أسعار الأطباء (' + coll + ')');
   }
+  chatViolations(u, b, push);   /* الشات: مرسل حقيقي وعضوية — على المدير كمان */
   return out;
 }
 /* قراءة القوائم المرجعية: بنخلي الأصول/المراكز/بنود المصروف/الفحوصات حسب الدور زي المصفوفة */
@@ -1329,11 +1683,13 @@ function stripRowFields(row, fields) {
   return c;
 }
 /* One row through the same visibility rules as filterState (delta sync). */
-function filterRow(u, coll, row, off) {
+function filterRow(u, coll, row, off, chatIdent) {
   const pages = userPages(u);
   const all = pages === null || (u && u.role === 'dev');
   if (off && off.has(coll)) return null;
   if (!all && !canColl(u, coll)) return null;
+  /* الشات بيتفلتر لكل هوية حتى للمدير/المطور — وchatUse شرط فوق صفحة الشات */
+  if (CHAT_COLLS.includes(coll)) return chatRowVisible(u, coll, row, chatCtx(), chatIdent) ? row : null;
   if (!all && coll === 'employees' && !(pages.includes('hr') || pages.includes('payroll'))) return stripRowFields(row, EMP_SECRET);
   if (!all && coll === 'doctors' && !['settings', 'accounts', 'hr', 'payroll'].some(p => pages.includes(p))) return stripRowFields(row, DOC_SECRET);
   return row;
@@ -1344,6 +1700,8 @@ function filterState(u, stObj) {
   const mods = effMods(stObj);
   const off = offColls(mods);
   const out = Object.create(null);
+  const _chatCtx = chatCanUse(u) ? chatCtx(stObj) : null;
+  const _chatIdent = _chatCtx ? chatIdentity(u, _chatCtx) : null;
   const hideMoney = all ? false : !(pages.includes('hr') || pages.includes('payroll'));
   const hideDocPay = all ? false : !['settings', 'accounts', 'hr', 'payroll'].some(p => pages.includes(p));
   for (const k in stObj) {
@@ -1351,6 +1709,10 @@ function filterState(u, stObj) {
     if (off.has(k)) continue;                                   /* موديول مقفول: بياناته مش بتنزل */
     if (!all && !canColl(u, k)) continue;
     let v = stObj[k];
+    if (CHAT_COLLS.includes(k)) {
+      if (!_chatCtx || !Array.isArray(v)) continue;             /* من غير chatUse مفيش شات خالص */
+      v = v.filter(row => chatRowVisible(u, k, row, _chatCtx, _chatIdent));
+    }
     if (k === 'employees' && Array.isArray(v) && hideMoney) v = v.map(e => stripRowFields(e, EMP_SECRET));
     if (k === 'doctors' && Array.isArray(v) && hideDocPay) v = v.map(e => stripRowFields(e, DOC_SECRET));
     out[k] = v;
@@ -1387,7 +1749,7 @@ const isLoopback = (req) => { if (process.env.NH_TEST_FORCE_REMOTE === '1') retu
 
 /* ---------- المستخدمين ---------- */
 const pbk = (pass, salt) => crypto.pbkdf2Sync(String(pass), String(salt), HITER, 32, 'sha256').toString('hex');
-const stripUser = u => ({ u: u.u, name: u.name, role: u.role, perm: u.perm || { pages: [], acts: [] }, disabled: !!u.disabled, created: u.created });
+const stripUser = u => ({ u: u.u, name: u.name, role: u.role, perm: u.perm || { pages: [], acts: [] }, disabled: !!u.disabled, created: u.created, empId: (u.empId != null ? u.empId : null), docId: (u.docId != null ? u.docId : null) });
 const listUsers = (full) => st('SELECT json FROM users ORDER BY u').all().map(r => {
   const u = JSON.parse(r.json);
   return full ? u : stripUser(u);
@@ -1481,7 +1843,12 @@ const _stateCache = { ver: -1, map: new Map() };
 function stateSig(u) {
   const pages = userPages(u);
   let mods = null; try { mods = effMods({ cfg: metaGet('cfg') }); } catch (_) {}
-  return (u && u.role || '') + '|' + (pages === null ? 'ALL' : pages.slice().sort().join(',')) + '|' + JSON.stringify(mods || null);
+  let sig = (u && u.role || '') + '|' + (pages === null ? 'ALL' : pages.slice().sort().join(',')) +
+    '|' + userActs(u).slice().sort().join(',') + '|' + JSON.stringify(mods || null);
+  /* الشات مفلتر لكل هوية: التوقيع لازم يربط الهوية، وإلا كاش/مؤشر دلتا بتاع
+     مستخدم ممكن يقدّم رسايل خاصة لمستخدم تاني بنفس الدور والصلاحيات. */
+  if (chatCanUse(u)) sig += '|chat:' + String(chatIdentityCached(u).id);
+  return sig;
 }
 /* ---------- delta sync ---------- */
 const chgEpoch = () => String(metaGet('chgEpoch') || '');
@@ -1505,16 +1872,20 @@ function resetChg() {
   metaSet('chgEpoch', crypto.randomBytes(8).toString('hex'));
   try { st("DELETE FROM meta WHERE k='chgOff'").run(); } catch (_) {}
 }
+/* التوقيع بقى لكل هوية شات، فالكاش لازم يبقى محدود: LRU بأربع نسخ مفلترة
+   كحد أقصى (JSON + body + gzip) مهما كان عدد الأجهزة/الهويات — من غير الحد ده
+   ١٤ هوية × حالة سنين = ذاكرة كارثية. الثمن: سحب كامل متزامن لأكتر من ٤ هويات
+   بيعيد الحساب (صحّة أول سحب أهم من مشاركة الكاش)، والتشغيل المستقر دلتا أصلًا.
+   اللي من غير شات لسه بيشاركوا النسخة حسب الدور/الصفحات/الأفعال. */
 function filteredStateJson(u) {
   const ver = getVer();
   if (_stateCache.ver !== ver) { _stateCache.ver = ver; _stateCache.map.clear(); }
   const sig = stateSig(u);
   let hit = _stateCache.map.get(sig);
-  if (!hit) {
-    if (_stateCache.map.size >= 4) _stateCache.map.clear();
-    hit = { json: JSON.stringify(filterState(u, fullState())), gz: null, bodyGz: null, bodyVer: -1 };
-    _stateCache.map.set(sig, hit);
-  }
+  if (hit) { _stateCache.map.delete(sig); _stateCache.map.set(sig, hit); return hit; }
+  hit = { json: JSON.stringify(filterState(u, fullState())), gz: null, bodyGz: null, bodyVer: -1 };
+  _stateCache.map.set(sig, hit);
+  while (_stateCache.map.size > 4) _stateCache.map.delete(_stateCache.map.keys().next().value);
   return hit;
 }
 function sendState(req, res, a) {
@@ -1563,6 +1934,15 @@ function sendDelta(req, res, a, url) {
     }
   }
   if (latest.size > 5000) return fallback();
+  /* تغيير مجموعة شات أو بيانات موظفك (قسم/وظيفة/نشاط) بيغيّر اللي المفروض
+     تشوفه من رسايل قديمة بره نافذة الدلتا — الحل الآمن سحب كامل مفلتر من جديد. */
+  const _chatIdent = chatCanUse(a.u) ? chatIdentityCached(a.u) : null;
+  if (_chatIdent) {
+    for (const r of latest.values()) {
+      if (r.coll === 'chatGroups') return fallback();
+      if (r.coll === 'employees' && _chatIdent.empId != null && +r.id === +_chatIdent.empId) return fallback();
+    }
+  }
   const mods = effMods({ cfg: metaGet('cfg') });
   const off = offColls(mods);
   const ops = Object.create(null), del = Object.create(null), meta = Object.create(null);
@@ -1576,12 +1956,17 @@ function sendDelta(req, res, a, url) {
       continue;
     }
     if (r.kind === 'del') {
-      if (filterRow(a.u, r.coll, {}, off) === null) continue;
+      if (CHAT_COLLS.includes(r.coll)) {
+        /* حذف الشات بيتفلتر على الصف القديم (محفوظ في chg) — من غيره حذف رسالة
+           خاصة كان هيوصل لكل مستخدمي الشات. صف قديم مش متاح = ما نبعتش. */
+        let oldRow = null; try { oldRow = r.json ? JSON.parse(r.json) : null; } catch (_) {}
+        if (!oldRow || filterRow(a.u, r.coll, oldRow, off, _chatIdent) === null) continue;
+      } else if (filterRow(a.u, r.coll, {}, off) === null) continue;
       (del[r.coll] = del[r.coll] || []).push(+r.id);
       continue;
     }
     let row; try { row = JSON.parse(r.json); } catch (_) { return fallback(); }
-    row = filterRow(a.u, r.coll, row, off);
+    row = filterRow(a.u, r.coll, row, off, _chatIdent);
     if (row === null) continue;
     bytes += (r.json || '').length;
     if (bytes > 2 * 1024 * 1024) return fallback();
@@ -2017,6 +2402,24 @@ async function handleApi(req, res, url) {
   }
 
   if (p === '/api/version') return send(res, 200, { ok: true, version: getVer(), seq: chgSeq(), epoch: chgEpoch(), time: nowISO() });
+
+  /* حضور الشات: جلسات نشطة آخر ١٥٠ ثانية، مستخدم واحد مرة واحدة بهوية شاته */
+  if (p === '/api/presence' && m === 'GET') {
+    if (!hasAct(a.u, 'chatUse')) return send(res, 403, { ok: false, error: 'الحضور لمستخدمي الشات بس' });
+    const _since = Date.now() - 150000;
+    const _rows = st('SELECT u,MAX(last) last FROM sessions WHERE last>=? AND exp>=? GROUP BY u').all(_since, Date.now());
+    const _byU = new Map(listUsers(true).map(x => [String(x.u).toLowerCase(), x]));
+    const _users = [];
+    for (const r of _rows) {
+      const x = _byU.get(String(r.u).toLowerCase());
+      if (!x || x.disabled) continue;
+      if (x.role === 'dev' && !isDev(a.u)) continue;            /* حساب المطور مش ظاهر لغيره */
+      const _ident = chatIdentityCached(x);
+      _users.push({ u: x.u, name: x.name || x.u, role: x.role || '', empId: _ident.empId, chatId: _ident.id, last: +r.last || 0 });
+    }
+    _users.sort((x, y) => y.last - x.last);
+    return send(res, 200, { ok: true, users: _users });
+  }
 
   /* 0.36.83: شاشة الأجهزة — عرض · حجب/فك حجب · طرد · إعداد الأدمن من جهاز واحد */
   if (p === '/api/devices' && m === 'GET') {
@@ -2760,7 +3163,12 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
         log('skip write', a.u.u, uniq.join(','));
         b._skipped = uniq;
       }
-      /* 0.36.123: فحص الفعل نفسه (خصم/حذف/تقفيل/رد/سعر/مخزون/مصروف) */
+    }
+    chatDropSeedDups(a.u, b);
+    /* 0.36.123: فحص الفعل نفسه (خصم/حذف/تقفيل/رد/سعر/مخزون/مصروف) — وبيتطبق
+       على المدير كمان عشان قواعد الشات (مرسل حقيقي/عضوية) ما تتجاوزش بحساب
+       مدير؛ باقي الفحوص المدير بيعدّيها بصلاحياته أصلًا. */
+    {
       const vActs = actViolations(a.u, b);
       if (vActs.length) {
         const lbl = Array.from(new Set(vActs.map(x => x.why))).join(' | ');
