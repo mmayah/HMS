@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1';
-const APP_VER='0.36.204';
+const APP_VER='0.36.205';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -965,7 +965,7 @@ function noPerm(act){
 
 /* 0.36.94: المطور بيشوف أدوات التحديث/السيرفر في صفحته */
 const isDevU=()=>{try{const u=curUser();return !!(u&&u.role==='dev')}catch(e){return false}};
-const canUpd=()=>{try{return isDevU()}catch(e){return false}};   /* 0.36.102: التحديث للمطور بس */
+const canUpd=()=>{try{return isAdmin()||canAct('updateSys')}catch(e){return false}};   /* HMS: مدير المستشفى يقدر يحدّث — مش مربوط بالمطور */
 function need(a){if(canAct(a))return true;toast('ليست لديك صلاحية لك بالإجراء ده');return false}
 async function verifyPass(pass,acc){try{return (await pbk(pass,acc.salt))===acc.hash}catch(e){return false}}
 
@@ -13464,7 +13464,7 @@ function VSettingsAll(){const s=store(),c=s.cfg,a=accCfg(s);
  +'<div class=hint>النسخة الحالية: <b>v'+APP_VER+'</b> — '+(updIsServer()?'نسخة السيرفر':'نسخة الويب (GitHub Pages)')+'</div>'
  +'<div class=hint>الملف المحمّل: <span dir=ltr id=upd-file>'+esc(updFileTxt())+'</span> · آخر نسخة على السيرفر: <span dir=ltr id=upd-latest>…</span></div>'
  +'<div class=hint>لا توجد أي تحديث أوتوماتيك — البرنامج يتحقق وينزّل فقط عند الضغط على الزر، ولا يعرض غير النسخ المعلّمة «مستقرة».</div>'
- +'<div id=upd-res style="margin-top:8px">'+(canUpd()?'<button class="add sm" onclick="updCheck()">🔍 تحقق من التحديث</button>':'<span class=hint>التحديث للمطور فقط.</span>')+'</div>'
+ +'<div id=upd-res style="margin-top:8px">'+(canUpd()?'<button class="add sm" onclick="updCheck()">🔍 تحقق من التحديث</button>':'<span class=hint>التحديث لمدير المستشفى فقط.</span>')+'</div>'
  +'<div id=upd-info style="margin-top:10px"></div>'
  +'<div id=upd-rb style="margin-top:10px"></div>'
  +(updIsServer()&&canUpd()?'<div class=panel2 style="margin-top:10px">'
@@ -16155,7 +16155,7 @@ window.updStaleWatch=async()=>{
 try{window.addEventListener('load',()=>{setTimeout(()=>{try{updStaleWatch()}catch(e){}},1800)})}catch(e){}
 window.updApply=async()=>{
  if(!updIsServer())return updReload();
- if(!canUpd())return toast('التحديث للمطور فقط');
+ if(!canUpd())return toast('التحديث لمدير المستشفى فقط');
  const info=_updInfo||{};
  const ok=await ask('النسخة اللي عندك: v'+esc(APP_VER)+' → النسخة المعتمدة: v'+esc(info.latest||'')+'.\nسيُعمل أولًا نسخة احتياطية كاملة (البيانات + ملفات البرنامج)، وبعدها التنزيل والتأكد من البصمة، وبعدها البرنامج يقفل ويفتح نفسه تاني.\nلو حدثت أي مشكلة فهناك زر «رجوع للنسخة السابقة». لا تغلق البرنامج في النص.','تحديث البرنامج؟','حدّث');
  if(!ok)return;
@@ -16178,7 +16178,7 @@ window.updApply=async()=>{
 /* 0.32.0 — لا توجد أي فحص أو تحديث أوتوماتيك: كل حاجة بضغطة من المستخدم بس */
 window.updRollback=async()=>{
  if(!updIsServer())return;
- if(!canUpd())return toast('التحديث للمطور فقط');
+ if(!canUpd())return toast('التحديث لمدير المستشفى فقط');
  const i=await NH.updateInfo();
  const rb=i&&i.rollback;
  if(!rb||!rb.from)return toast('لا توجد نسخة سابقة مسجلة');
@@ -16240,17 +16240,19 @@ window.devLoad=async(tries)=>{
   box.innerHTML='<div class=warnbox>تعذّر قراءة الأجهزة'+(d&&d.error?' — '+esc(d.error):'')+'</div><button class="add sm grey" onclick="devLoad(1)">🔄 حاول تاني</button>';
   return}
  const list=(d.devices||[]).slice().sort((a,b)=>String(b.last_at||'').localeCompare(String(a.last_at||'')));
- const act=list.filter(x=>!x.blocked).length;
+ const act=list.filter(x=>!x.blocked&&!x.pending).length;
+ const pend=list.filter(x=>x.pending&&!x.blocked).length;
  const lim=d.limit||14;
- let h='<div class=hint>شغال دلوقتي: <b>'+act+'</b> من <b>'+lim+'</b> جهاز مسموح.</div>';
+ let h='<div class=hint>أجهزة معتمدة: <b>'+act+'</b> من <b>'+lim+'</b> جهاز مسموح.'+(pend?' وفيه <b>'+pend+'</b> جهاز جديد مستني اعتمادك.':'')+'</div>';
  h+='<table class="tbl"><tr><th>الجهاز</th><th>آخر ظهور</th><th>المستخدم</th><th></th></tr>';
  if(!list.length)h+='<tr><td colspan=4 class=hint>مفيش أجهزة مسجلة لسه.</td></tr>';
  list.forEach(x=>{
   const nm=esc(x.name||x.fp||'جهاز');
   const last=x.last_at?esc(String(x.last_at).replace('T',' ').slice(0,16)):'—';
-  h+='<tr'+(x.blocked?' style="opacity:.55"':'')+'><td>'+nm+(x.blocked?' <span class=hint>(محجوب)</span>':'')+(x.ip?'<div class=hint dir=ltr>'+esc(x.ip)+'</div>':'')+'</td>'
+  h+='<tr'+(x.blocked?' style="opacity:.55"':'')+'><td>'+nm+(x.blocked?' <span class=hint>(محجوب)</span>':x.pending?' <span class=hint>(مستني اعتماد)</span>':'')+(x.ip?'<div class=hint dir=ltr>'+esc(x.ip)+'</div>':'')+'</td>'
    +'<td dir=ltr>'+last+'</td><td>'+esc(x.user||'—')+'</td><td class=noprint>'
    +(x.blocked?'<button class="add sm" onclick="devAct(\''+esc(x.fp)+'\',\'unblock\')">فك الحجب</button>'
+             :x.pending?'<button class="add sm" onclick="devAct(\''+esc(x.fp)+'\',\'approve\')">اعتمد الجهاز</button> <button class="add sm grey" onclick="devAct(\''+esc(x.fp)+'\',\'reject\')">ارفض</button>'
              :'<button class="add sm grey" onclick="devAct(\''+esc(x.fp)+'\',\'kick\')">اطرد</button> <button class="add sm grey" onclick="devAct(\''+esc(x.fp)+'\',\'block\')">احجب</button>')
    +'</td></tr>'});
  h+='</table>';
@@ -16269,14 +16271,14 @@ window.devLimitSave=async()=>{
  else toast((out&&out.error)||'تعذّر حفظ الحد');
 };
 window.devAct=async(fp,act)=>{
- const names={kick:'طرد الجهاز (هيخرج من البرنامج ويرجع يدخل)',block:'حجب الجهاز (مش هيعرف يدخل تاني)',unblock:'فك الحجب'};
+ const names={kick:'طرد الجهاز (هيخرج من البرنامج ويرجع يدخل)',block:'حجب الجهاز (مش هيعرف يدخل تاني)',unblock:'فك الحجب',approve:'اعتماد الجهاز الجديد (هيتحسب من حد الأجهزة)',reject:'رفض الجهاز المنتظر'};
  const ok=await ask('متأكد: '+(names[act]||act)+'؟','تأكيد','نعم');
  if(!ok)return;
  const r=await NH.devAction(fp,act);
  if(r&&r.ok){toast('اتعمل ✅');devLoad(1)}else toast((r&&r.error)||'تعذّر');
 };
 window.svcOn=async()=>{
- if(!updIsServer())return;if(!canUpd())return toast('التحديث للمطور فقط');
+ if(!updIsServer())return;if(!canUpd())return toast('التحديث لمدير المستشفى فقط');
  const ok=await ask('هيتعمل تشغيل تلقائي في ويندوز: السيرفر يقوم لوحده مع الجهاز. هيظهر سؤال من ويندوز بيطلب صلاحية مسؤول — اضغط «نعم».','تفعيل التشغيل التلقائي؟','فعّل');
  if(!ok)return;
  const r=await NH.serviceInstall();
@@ -16290,7 +16292,7 @@ window.svcOn=async()=>{
  }
 };
 window.svcOff=async()=>{
- if(!updIsServer())return;if(!canUpd())return toast('التحديث للمطور فقط');
+ if(!updIsServer())return;if(!canUpd())return toast('التحديث لمدير المستشفى فقط');
  const ok=await ask('سيُلغى التشغيل التلقائي — السيرفر لن يقوم وحده مع الجهاز.','إلغاء التشغيل التلقائي؟','الغي');
  if(!ok)return;
  const r=await NH.serviceRemove();
@@ -16339,13 +16341,15 @@ window.updFile=async inp=>{
  const f=inp&&inp.files&&inp.files[0];
  const fn=document.getElementById('upd-fname');if(fn)fn.textContent=f?f.name:'لا توجد ملف مختار';
  if(!f)return;
- if(!canUpd()){toast('التحديث للمطور فقط');inp.value='';return}
+ if(!canUpd()){toast('التحديث لمدير المستشفى فقط');inp.value='';return}
  const ok=await ask('الملف: '+esc(f.name)+' ('+num(Math.round(f.size/1048576*10)/10)+' م.ب).\nهذا الملف جلبتَه بنفسك (ليس من النسخ المعتمدة التي يعرضها البرنامج).\nسيُعمل أولًا نسخة احتياطية كاملة (البيانات + ملفات البرنامج)، وبعدها التحديث وفتح البرنامج مرة أخرى. ولو حدثت مشكلة فهناك «رجوع للنسخة السابقة».','تحديث من ملف؟','حدّث');
  if(!ok){inp.value='';return}
+ const sha=await prompt2('الصق بصمة SHA-256 لملف التحديث (من مصدر الإصدار الرسمي) — من غيرها التحديث مرفوض','');
+ if(!sha||!/^[0-9a-fA-F]{64}$/.test(String(sha).trim())){toast('لازم بصمة SHA-256 صحيحة (64 حرف)');inp.value='';return}
  const box=document.getElementById('upd-res');
  if(box)box.innerHTML='<div class=updbox>⏳ بيرفع الملف ويتأكد منه… متقفلش البرنامج</div>';
  let r=null;
- try{r=await NH.updateFromFile(f)}catch(e){r={ok:false,error:(e&&e.message)||''}}
+ try{r=await NH.updateFromFile(f,String(sha).trim())}catch(e){r={ok:false,error:(e&&e.message)||''}}
  if(!r||r.ok===false){if(box)box.innerHTML='<div class=warnbox>التحديث ماحصلش: '+esc(String((r&&r.error)||'خطأ'))+'</div>';inp.value='';return}
  if(box)box.innerHTML='<div class=okbox>✅ الملف سليم (v'+esc(r.to||'')+'). البرنامج بيعيد التشغيل نفسه…</div>'
   +'<div class=hint>نسخة البيانات الاحتياطية: <span dir=ltr>'+esc(r.backup||'')+'</span></div>';
@@ -17391,7 +17395,7 @@ window.modToggle = window.modSet;
 window.diagLoad = async function (tries) {
   const box = document.getElementById('diag-box');
   if (!box || !updIsServer()) return;
-  if (!canUpd()) { box.innerHTML = '<div class=hint>التحديث للمطور فقط.</div>'; return; }
+  if (!canUpd()) { box.innerHTML = '<div class=hint>التحديث لمدير المستشفى فقط.</div>'; return; }
   if (tries == null) tries = 2;
   box.innerHTML = '<span class=hint>بيسأل السيرفر عن مكان قاعدة البيانات وعدد السجلات…</span>';
   let d = null, _err = '';
@@ -17506,7 +17510,7 @@ async function vMigrate() {
   return n;
 }
 window.vaultSetup = async () => {
-  if (!canUpd()) return toast('التحديث للمطور فقط');
+  if (!canUpd()) return toast('التحديث لمدير المستشفى فقط');
   const v = vCfg();
   if (v && v.k) return warn('الخزنة معمولة سابقًا. لو نسيت الرقم السري، لازم نسخة احتياطية أو مسح الخزنة.', 'الخزنة الطبية');
   const p1 = await vAskPin('أدخل رقم سري للخزنة الطبية (٤ أرقام أو أكتر)', 'التالي');

@@ -1,0 +1,21 @@
+# بيانات تشغيل حقيقية — ممنوع تدخل git أبدًا
+server/data/
+server/backups/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.nhbak
+*.key
+*.pem
+*.crt
+*.pfx
+server/public/
+server/dist/
+*.zip
+*.7z
+*.exe
+*.xz
+.env
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*
