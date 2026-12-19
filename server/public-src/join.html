@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>دخول الأجهزة — مستشفى النحاس التخصصي</title>
+<style>
+  body{margin:0;font-family:"Segoe UI",Tahoma,sans-serif;background:#eef2f9;color:#16233a;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:18px}
+  .card{background:#fff;border-radius:20px;padding:24px 22px;max-width:540px;width:100%;box-shadow:0 12px 34px rgba(22,35,58,.14);text-align:center;border-top:4px solid #1f4fa8}
+  .logo{width:96px;height:96px;object-fit:contain;margin:0 auto 6px;display:block}
+  h1{font-size:20px;margin:0 0 2px;color:#16233a}
+  .sub{color:#2f9e44;font-size:12px;font-weight:700;letter-spacing:1px;margin-bottom:10px}
+  p{color:#5c6876;font-size:13.5px;margin:6px 0;line-height:1.8}
+  #qr{display:flex;justify-content:center;margin:14px 0}
+  #qr img{width:250px;height:250px;image-rendering:pixelated;border:1px solid #e3e8f0;border-radius:12px;padding:8px;background:#fff}
+  .url{font-family:monospace;font-size:15px;background:#eef2f7;border-radius:10px;padding:9px 12px;display:inline-block;margin:4px 0;direction:ltr;color:#1f4fa8}
+  .alt{margin-top:10px;font-size:12.5px;color:#64748b}
+  .steps{text-align:right;font-size:13px;color:#3c4858;margin:14px auto 0;max-width:430px;line-height:2}
+  .foot{margin-top:16px;font-size:11px;color:#94a3b8}
+</style>
+</head>
+<body>
+<div class="card">
+  <img class="logo" src="img/logo.png" alt="">
+  <h1>مستشفى النحاس التخصصي</h1>
+  <div class="sub">EL NAHAS SPECIALIZED HOSPITAL</div>
+  <p>افتح البرنامج من الموبايل أو التابلت أو أي جهاز على نفس الشبكة: امسح الكود بكاميرا الموبايل.</p>
+  <div id="qr"></div>
+  <div class="url" id="u0">…</div>
+  <p class="alt">لو الكاميرا مش شغالة اكتب العنوان ده في المتصفح:</p>
+  <div class="alt" id="alts"></div>
+  <div class="steps">
+    <b>ملاحظات:</b><br>
+    · الجهاز لازم يكون على نفس شبكة المستشفى (مش شبكة الزوار).<br>
+    · العنوان اللي في الكود هو عنوان السيرفر على الشبكة الداخلية.<br>
+    · أول ما تفتح البرنامج على الموبايل، تقدر تثبته على الشاشة الرئيسية من قائمة المتصفح.
+  </div>
+  <div class="foot">مستشفى النحاس التخصصي — الشهداء، المنوفية</div>
+</div>
+<script src="qrcode.js"></script>
+<script>
+  var urls = __URLS__;
+  var target = urls[0] || (location.origin + '/');
+  document.getElementById('u0').textContent = target;
+  document.getElementById('alts').textContent = urls.join('   ·   ');
+  try {
+    var qr = qrcode(0, 'M');
+    qr.addData(target);
+    qr.make();
+    document.getElementById('qr').innerHTML = qr.createImgTag(6, 8);
+  } catch (e) {
+    document.getElementById('qr').textContent = target;
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+{
+  "name": "el-nahas-server",
+  "version": "0.36.205",
+  "private": true,
+  "description": "El Nahas Specialized Hospital — local server (Node + SQLite), serves the app to every device on the hospital network",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js --no-open",
+    "build": "node build.mjs",
+    "dist": "node build.mjs --zip",
+    "test": "node test/acceptance.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "pkg": {
+    "assets": [
+      "public/**/*",
+      "product.json",
+      "docs/**/*",
+      "README-AR.txt",
+      "icon.ico",
+      "rcedit.exe",
+      "client/**/*",
+      "*.cmd",
+      "wintask.js",
+      "setup.js",
+      "dpapi.js",
+      "selfupdate.js"
+    ]
+  }
+}

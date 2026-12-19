@@ -1,0 +1,32 @@
+{
+  "product": "nahhas",
+  "name": "El-Nahas Server",
+  "tagPrefix": "nahhas-server-",
+  "assetPrefix": "El-Nahas-Server-",
+  "userAgent": "nahhas-server",
+  "zipInner": "El-Nahas-Server",
+  "dbFile": "nahhas.db",
+  "requiredFiles": [
+    "server.js",
+    "updater.js",
+    "apply-update.js",
+    "rollback.js",
+    "rollback-now.js",
+    "product.json",
+    "cloud.js",
+    "site-public.js",
+    "mail.js",
+    "bk.js",
+    "bkkey.js",
+    "dpapi.js",
+    "service.js",
+    "setup.js",
+    "selfupdate.js",
+    "wintask.js"
+  ],
+  "tagPrefixes": [
+    "v",
+    "nahhas-server-"
+  ],
+  "fixedTag": "latest"
+}

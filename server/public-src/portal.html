@@ -1,0 +1,83 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>بوابة المريض — مستشفى النحاس التخصصي</title>
+<link rel="stylesheet" href="fonts.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Cairo,system-ui,Tahoma,sans-serif;background:#f2f5fa;color:#0f172a}
+.top{background:#2C58B7;color:#fff;padding:18px 16px;display:flex;align-items:center;gap:10px}
+.top img{width:44px;height:44px;object-fit:contain;background:#fff;border-radius:10px;padding:4px}
+.top b{font-size:17px;display:block}
+.top small{opacity:.85;font-size:12px}
+.wrap{max-width:760px;margin:0 auto;padding:14px}
+.card{background:#fff;border:1px solid #dbe3ef;border-radius:14px;padding:16px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 10px;color:#1e3a8a}
+label{display:block;font-size:13px;font-weight:700;margin:10px 0 4px}
+input{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit}
+button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:10px;background:#2C58B7;color:#fff;font:700 15px Cairo,sans-serif}
+button.grey{background:#e2e8f0;color:#0f172a}
+.err{background:#fef2f2;color:#b42318;border:1px solid #fecaca;border-radius:10px;padding:10px;font-size:13px;margin-top:10px}
+.hint{font-size:12px;color:#64748b;margin-top:8px;line-height:1.7}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid #e6ecf5;padding:8px 6px;text-align:right}
+th{background:#f7f9fc;font-size:12px;color:#334155}
+td[dir=ltr],th{white-space:nowrap}
+.big{font-size:22px;font-weight:800;color:#b42318}
+.ok{color:#15803d;font-weight:700}
+.row{display:flex;justify-content:space-between;gap:8px;padding:6px 0;font-size:13px;border-bottom:1px dashed #e6ecf5}
+.muted{color:#64748b}
+@media print{.top{background:#fff;color:#000}.card{border:1px solid #999}}
+</style></head><body>
+<div class="top"><img src="img/icon-192.png" alt=""><div><b>مستشفى النحاس التخصصي</b><small>بوابة المريض — عرض فقط</small></div></div>
+<div class="wrap" id="app"></div>
+<script>
+var T = sessionStorage.getItem('pt.t') || '';
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function num(n){var v=+n||0;return v.toLocaleString('en-US',{maximumFractionDigits:2})}
+function login(msg){
+  document.getElementById('app').innerHTML =
+   '<div class="card"><h2>الدخول إلى ملفك</h2>'
+   +'<label>الرقم القومي أو رقم التليفون</label><input id="id" inputmode="numeric" autocomplete="off">'
+   +'<label>رقم الملف بالمستشفى</label><input id="code" inputmode="numeric" autocomplete="off">'
+   +'<button id="go">دخول</button>'
+   +(msg?'<div class="err">'+esc(msg)+'</div>':'')
+   +'<div class="hint">رقم الملف موجود على كارت المستشفى أو على أي فاتورة. لو مش معاك، اسأل الاستقبال.</div></div>';
+  document.getElementById('go').onclick=doLogin;
+  document.getElementById('code').onkeydown=function(e){if(e.key==='Enter')doLogin()};
+}
+function doLogin(){
+  var id=(document.getElementById('id').value||'').trim(), code=(document.getElementById('code').value||'').trim();
+  if(!id||!code)return login('أدخل الرقم ورقم الملف');
+  document.getElementById('go').disabled=true;
+  fetch('/api/portal/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:id,code:code})})
+   .then(function(r){return r.json()})
+   .then(function(j){ if(!j.ok)return login(j.msg||'تعذّر الدخول'); T=j.token; sessionStorage.setItem('pt.t',T); load(); })
+   .catch(function(){login('تعذّر الاتصال بالسيرفر')});
+}
+function load(){
+  fetch('/api/portal/data?t='+encodeURIComponent(T)).then(function(r){return r.json()}).then(function(j){
+    if(!j.ok){sessionStorage.removeItem('pt.t');T='';return login(j.msg||'انتهت الجلسة')}
+    var h='';
+    h+='<div class="card"><h2>'+esc(j.patient.name)+'</h2><div class="row"><span class="muted">رقم الملف</span><b dir="ltr">'+esc(j.patient.no)+'</b></div>'
+      +'<div class="row"><span class="muted">المستحق عليك</span><b class="big">'+num(j.due)+' ج</b></div></div>';
+    h+='<div class="card"><h2>الفواتير</h2>';
+    h+= j.invoices.length? '<table><tr><th>رقم</th><th>التاريخ</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th>الحالة</th></tr>'
+      + j.invoices.map(function(v){return '<tr><td dir="ltr">'+esc(v.no)+'</td><td dir="ltr">'+esc(v.date)+'</td><td>'+num(v.total)+'</td><td>'+num(v.paid)+'</td><td>'+num(v.due)+'</td><td>'+esc(v.status)+'</td></tr>'}).join('')+'</table>'
+      : '<div class="muted">لا توجد فواتير.</div>';
+    h+='</div>';
+    h+='<div class="card"><h2>المواعيد</h2>';
+    h+= j.appts.length? '<table><tr><th>التاريخ</th><th>الوقت</th><th>الطبيب</th><th>العيادة</th><th>الحالة</th></tr>'
+      + j.appts.map(function(a){return '<tr><td dir="ltr">'+esc(a.date)+'</td><td dir="ltr">'+esc(a.at)+'</td><td>'+esc(a.doctor||'—')+'</td><td>'+esc(a.clinic||'—')+'</td><td>'+esc(a.state||'—')+'</td></tr>'}).join('')+'</table>'
+      : '<div class="muted">لا توجد مواعيد.</div>';
+    h+='</div>';
+    if(j.subs.length){h+='<div class="card"><h2>العضوية</h2><table><tr><th>رقم العضوية</th><th>النوع</th><th>من</th><th>إلى</th></tr>'
+      + j.subs.map(function(x){return '<tr><td dir="ltr">'+esc(x.cardNo||'—')+'</td><td>'+esc(x.type||'—')+'</td><td dir="ltr">'+esc(x.start)+'</td><td dir="ltr">'+esc(x.end)+'</td></tr>'}).join('')+'</table></div>'}
+    if(j.docs.length){h+='<div class="card"><h2>المستندات</h2><table><tr><th>المستند</th><th>التاريخ</th></tr>'
+      + j.docs.map(function(d){return '<tr><td>'+esc(d.name)+'</td><td dir="ltr">'+esc(d.at)+'</td></tr>'}).join('')+'</table></div>'}
+    h+='<div class="card"><button class="grey" onclick="window.print()">طباعة الصفحة</button><button class="grey" onclick="out()">خروج</button></div>';
+    document.getElementById('app').innerHTML=h;
+  }).catch(function(){login('تعذّر الاتصال بالسيرفر')});
+}
+function out(){sessionStorage.removeItem('pt.t');T='';login('')}
+if(T)load();else{login('');try{var q=(location.search.match(/[?&]no=([^&]*)/)||[])[1];if(q){document.getElementById('code').value=decodeURIComponent(q);document.getElementById('id').focus()}}catch(e){}}
+</script></body></html>
