@@ -11,6 +11,133 @@
   var forceLoad = /(?:^|[?&])loadDemo=1(?:&|$)/.test(location.search || '');
   var demoOff = false;
   try { demoOff = localStorage.getItem(OFF) === '1'; } catch (e) {}
+  /* HMS load3: حالة الديمو كبيرة على localStorage المشترك لأصل github.io كله
+     (ممكن يكون مليان ببيانات نسخة تانية)، فبنخزن مفاتيح الديمو في ذاكرة
+     فورية + IndexedDB. التطبيق بيقرا/يكتب localStorage زي ما هو، والشيم
+     بيحوّل مفاتيح الديمو بس؛ أي مفاتيح تانية (ومنها نسخة salesflow) ما بتتلمسش.
+     الجلسة والمستخدمين صغيرين فبيتعملهم مرآة localStorage عشان تبديل الدور
+     يفضل ثابت بعد reload حتى لو IndexedDB اتأخر. */
+  var _LS = window.localStorage;
+  var _proto = (window.Storage && _LS instanceof window.Storage) ? window.Storage.prototype : null;
+  var _origGet = _proto ? _proto.getItem : _LS.getItem;
+  var _origSet = _proto ? _proto.setItem : _LS.setItem;
+  var _origRemove = _proto ? _proto.removeItem : _LS.removeItem;
+  function _rawGet(k) { try { return _origGet.call(_LS, k); } catch (e) { return null; } }
+  function _rawSet(k, v) { try { _origSet.call(_LS, k, v); return true; } catch (e) { return false; } }
+  function _rawRemove(k) { try { _origRemove.call(_LS, k); } catch (e) {} }
+  var _mem = Object.create(null), _gone = Object.create(null), _dirtyBoot = Object.create(null);
+  var _bootDone = false;
+  var _restorePending = false; /* يتحسم بعد قراءة IndexedDB عشان البذرة ما تكتبش فوق تعديلات محفوظة */
+  function _isVirtual(k) {
+    return k === K || k === UK || k === SK || k === K + '.mt' || k === K + '.dirty' ||
+      k === 'hms.demo' || k === 'hms.demo.ver' || k === 'hms.preRestore' || k === 'hms.preRestoreAt' ||
+      k === 'hms.chatarch';
+  }
+  function _isMirror(k) { return k === UK || k === SK || k === 'hms.demo' || k === 'hms.demo.ver'; }
+  var _idbPromise = null, _pending = [], _timers = Object.create(null);
+  function _idb() {
+    if (_idbPromise) return _idbPromise;
+    _idbPromise = new Promise(function (resolve) {
+      try {
+        if (!window.indexedDB) return resolve(null);
+        var req = window.indexedDB.open('hms-demo-storage', 1);
+        req.onupgradeneeded = function () {
+          try { req.result.createObjectStore('kv'); } catch (e) {}
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(null); };
+        req.onblocked = function () { resolve(null); };
+      } catch (e) { resolve(null); }
+    });
+    return _idbPromise;
+  }
+  function _idbOp(mode, fn) {
+    var p = _idb().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction('kv', mode);
+          var req = fn(tx.objectStore('kv'));
+          var done = false;
+          function fin(v) { if (!done) { done = true; resolve(v); } }
+          tx.oncomplete = function () { fin(req ? req.result : true); };
+          tx.onerror = function () { fin(false); };
+          tx.onabort = function () { fin(false); };
+          if (req) req.onerror = function () { fin(false); };
+        } catch (e) { resolve(false); }
+      });
+    }).catch(function () { return false; });
+    _pending.push(p);
+    p.then(function () { var i = _pending.indexOf(p); if (i >= 0) _pending.splice(i, 1); });
+    return p;
+  }
+  function _persist(k, v) {
+    if (_restorePending) return; /* الذاكرة ماسكة القيمة لحد ما الاسترجاع يتحسم */
+    if (k === K) { /* الحالة الكبيرة: تجميع كتابات متقاربة */
+      clearTimeout(_timers[k]);
+      _timers[k] = setTimeout(function () {
+        delete _timers[k];
+        if (_mem[k] === v) _idbOp('readwrite', function (st) { return st.put(v, k); });
+      }, 200);
+      return;
+    }
+    _idbOp('readwrite', function (st) { return st.put(v, k); });
+  }
+  function _persistRemove(k) {
+    if (_restorePending) return;
+    clearTimeout(_timers[k]); delete _timers[k];
+    _idbOp('readwrite', function (st) { return st.delete(k); });
+  }
+  function _flush() {
+    Object.keys(_timers).forEach(function (k) {
+      clearTimeout(_timers[k]); delete _timers[k];
+      if (!_restorePending && !_gone[k] && _mem[k] != null) _idbOp('readwrite', function (st) { return st.put(_mem[k], k); });
+    });
+    return Promise.all(_pending.slice());
+  }
+  window.__nhDemoFlush = _flush;
+  try {
+    window.addEventListener('pagehide', function () { _flush(); });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') _flush(); });
+  } catch (e) {}
+  function _vGet(k) {
+    if (_gone[k]) return null;
+    if (Object.prototype.hasOwnProperty.call(_mem, k)) return _mem[k];
+    return _rawGet(k);
+  }
+  function _vSet(k, v) {
+    v = String(v);
+    _mem[k] = v; delete _gone[k];
+    if (_bootDone) _dirtyBoot[k] = 1;
+    if (_isMirror(k)) _rawSet(k, v);
+    _persist(k, v);
+  }
+  function _vRemove(k) {
+    delete _mem[k]; _gone[k] = 1;
+    if (_bootDone) _dirtyBoot[k] = 1;
+    _rawRemove(k);
+    _persistRemove(k);
+  }
+  try {
+    var _target = _proto || _LS;
+    var _get = function (k) {
+      k = String(k);
+      if (this === _LS && _isVirtual(k)) return _vGet(k);
+      return _origGet.call(this, k);
+    };
+    var _set = function (k, v) {
+      k = String(k);
+      if (this === _LS && _isVirtual(k)) { _vSet(k, v); return; }
+      return _origSet.call(this, k, v);
+    };
+    var _remove = function (k) {
+      k = String(k);
+      if (this === _LS && _isVirtual(k)) { _vRemove(k); return; }
+      return _origRemove.call(this, k);
+    };
+    if (_proto) { _proto.getItem = _get; _proto.setItem = _set; _proto.removeItem = _remove; }
+    else { _LS.getItem = _get; _LS.setItem = _set; _LS.removeItem = _remove; }
+  } catch (e) {}
   function cleanForceParam() {
     if (!forceLoad) return;
     try {
@@ -132,6 +259,19 @@
   if (D.state) _hmsClean(D.state);
   if (D.state) _slimDemo(D.state);
   if (refDate && D.state) _freshPats(D.state);
+  /* تهيئة الذاكرة الفورية قبل إقلاع التطبيق */
+  [UK, SK, 'hms.demo', 'hms.demo.ver'].forEach(function (k) {
+    var v = _rawGet(k); if (v != null) _mem[k] = v;
+  });
+  if (hasData && !demoOff) {
+    var _rawState = _rawGet(K);
+    if (_rawState != null) _mem[K] = _rawState;
+    var _rawMt = _rawGet(K + '.mt'); if (_rawMt != null) _mem[K + '.mt'] = _rawMt;
+  } else if (demoOff) {
+    [K, UK, SK, 'hms.demo', 'hms.demo.ver', K + '.mt', K + '.dirty'].forEach(function (k) {
+      delete _mem[k]; _gone[k] = 1;
+    });
+  }
   window.__nhDemoLoad = function () {
     try {
       localStorage.setItem(K, JSON.stringify(refDate ? _freshPats(D.state) : D.state));
@@ -143,10 +283,13 @@
       localStorage.setItem(SK, JSON.stringify({ u: _lim.u, t: Date.now() }));
       localStorage.setItem('hms.demo', '1');
       localStorage.setItem('hms.demo.ver', DV || '0');
+      localStorage.setItem(K + '.mt', String(Date.now()));
+      _rawRemove(K); /* الحالة في الذاكرة/IndexedDB — ما تسيبش نسخة كبيرة في localStorage */
       try { localStorage.removeItem(OFF); } catch (e) {}
       return true;
     } catch (e) { return false; }
   };
+  _restorePending = !forceLoad && !staleDemo && !demoOff;
   var loadFailed = false;
   if (forceLoad) {
     /* رابط صريح من المستخدم: حمّل الوهمي حتى لو OFF=1 أو فيه بيانات، مرة واحدة بس */
@@ -167,6 +310,74 @@
       if (pick) localStorage.setItem(SK, JSON.stringify({ u: pick.u, t: Date.now() }));
     }
   } catch (e) {}
+  _bootDone = true;
+  /* استرجاع تعديلات محفوظة في IndexedDB أو ترحيل حالة localStorage موجودة.
+     force/stale/off ما بيسترجعوش: force بيبدأ نضيف، وoff بيحترم الفراغ وينضف. */
+  window.__nhDemoStorageReady = (function () {
+    var keys = [K, UK, SK, K + '.mt', K + '.dirty', 'hms.demo', 'hms.demo.ver'];
+    if (demoOff && !forceLoad) {
+      _restorePending = false;
+      keys.forEach(function (k) { _persistRemove(k); });
+      return _flush();
+    }
+    if (forceLoad || staleDemo) { _restorePending = false; return _flush(); }
+    return _idb().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (resolve) {
+        var vals = {}, left = keys.length;
+        keys.forEach(function (k) {
+          try {
+            var req = db.transaction('kv', 'readonly').objectStore('kv').get(k);
+            req.onsuccess = function () { vals[k] = req.result; if (--left === 0) resolve(vals); };
+            req.onerror = function () { if (--left === 0) resolve(vals); };
+          } catch (e) { if (--left === 0) resolve(vals); }
+        });
+      });
+    }).then(function (vals) {
+      _restorePending = false;
+      if (!vals || vals === false) { if (_mem[K] != null) _persist(K, _mem[K]); return false; }
+      var changed = false;
+      var idbMt = +(vals[K + '.mt'] || 0), memMt = +(_mem[K + '.mt'] || 0);
+      keys.forEach(function (k) {
+        if (vals[k] == null || _dirtyBoot[k]) return;
+        if (k === K && hasData && idbMt && memMt && idbMt < memMt) return;
+        if (_mem[k] !== vals[k]) { _mem[k] = vals[k]; delete _gone[k]; changed = true; }
+        if (_isMirror(k)) _rawSet(k, vals[k]);
+      });
+      if (vals[K] == null && _mem[K] != null) {
+        /* أول مرة بعد الترحيل: احفظ الحالة الحالية في IndexedDB وفضّي localStorage */
+        _persist(K, _mem[K]);
+        _flush().then(function () { _rawRemove(K); });
+      } else if (vals[K] != null) {
+        _rawRemove(K);
+      }
+      keys.forEach(function (k) {
+        if (_mem[k] != null && (_dirtyBoot[k] || vals[k] == null)) _persist(k, _mem[k]);
+      });
+      if (changed) {
+        try {
+          var sel = document.getElementById('nh-demo-role');
+          var sess2 = JSON.parse(_mem[SK] || 'null');
+          var us2 = JSON.parse(_mem[UK] || 'null');
+          var cur2 = us2 && Array.isArray(us2.users) ? us2.users.filter(function (x) { return sess2 && x.u === sess2.u; })[0] : null;
+          if (sel && cur2) sel.value = cur2.role;
+        } catch (e) {}
+        try { if (typeof window.render === 'function') window.render(); } catch (e) {}
+      }
+      return changed;
+    }).catch(function () { return false; });
+  })();
+  /* 0.36.199: مسح البيانات التجريبية من الإعدادات */
+  window.__nhDemoReset = function () {
+    try {
+      localStorage.removeItem(K); localStorage.removeItem(UK); localStorage.removeItem(SK);
+      localStorage.removeItem(K + '.mt'); localStorage.removeItem(K + '.dirty');
+      localStorage.removeItem('hms.demo'); localStorage.removeItem('hms.demo.ver');
+      _rawSet(OFF, '1');
+    } catch (e) {}
+    Promise.race([_flush(), new Promise(function (r) { setTimeout(r, 900); })])
+      .then(function () { location.replace(location.pathname); });
+  };
   function bar() {
     if (!isPages) return;
     if (document.getElementById('nh-demo-bar')) return;
@@ -178,7 +389,7 @@
       'gap:8px;align-items:center;justify-content:center;padding:6px 10px;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:6px;text-align:center';
     var sp = document.createElement('span');
     var narrow = (window.innerWidth || 400) < 640;
-    sp.textContent = loadFailed ? 'مش قادر أحفظ البيانات الوهمية — مساحة المتصفح ممكن تكون مليانة'
+    sp.textContent = loadFailed ? 'مش قادر أحمل البيانات الوهمية — جرّب زر التحميل'
       : demoOff ? 'النسخة التجريبية فاضية'
       : narrow ? 'نسخة تجريبية — بيانات وهمية' : 'نسخة تجريبية — بيانات وهمية · وقت العرض ١:٣٠ م';
     if (loadFailed) sp.setAttribute('role', 'alert');
@@ -205,19 +416,14 @@
       var cur2 = null; try { cur2 = JSON.parse(localStorage.getItem(K) || 'null'); } catch (e) {}
       var has = !!(cur2 && Array.isArray(cur2.patients) && cur2.patients.length > 0);
       if (has && !window.confirm('فيه بيانات موجودة بالفعل. تحميل البيانات التجريبية هيستبدلها. تكمل؟')) return;
-      if (window.__nhDemoLoad()) location.reload();
-      else alert('مش قادر أحفظ البيانات — مساحة المتصفح ممكن تكون مليانة.');
-    };
-    /* 0.36.199: مسح البيانات التجريبية من الإعدادات */
-    window.__nhDemoReset = function () {
-      try {
-        localStorage.removeItem(K); localStorage.removeItem(UK); localStorage.removeItem(SK);
-        localStorage.removeItem('hms.demo'); localStorage.setItem(OFF, '1');
-      } catch (e) {}
-      location.replace(location.pathname);
+      if (window.__nhDemoLoad()) {
+        demoOff = false; loadFailed = false;
+        Promise.race([_flush(), new Promise(function (r) { setTimeout(r, 900); })])
+          .then(function () { location.reload(); });
+      } else alert('مش قادر أحفظ البيانات الوهمية.');
     };
     /* 0.201: اختيار دور تجريبي — كل دور بيشوف اللي يخصه */
-    var rl = document.createElement('select');
+    var rl = document.createElement('select'); rl.id = 'nh-demo-role';
     rl.setAttribute('aria-label', 'اختيار الدور التجريبي');
     rl.style.cssText = 'font:inherit;background:#fff;color:#7A4B00;border:1px solid #E9C46A;border-radius:8px;padding:6px 8px;min-height:44px';
     var ROLES = [['reception', 'استقبال'], ['admin', 'مدير'], ['doctor', 'طبيب'], ['nurse', 'تمريض'], ['cashier', 'محاسب']];
