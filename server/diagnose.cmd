@@ -13,7 +13,7 @@ type "%OUT%"
 echo.
 echo ================================================================
 echo  Saved to: %OUT%
-echo  اتبعت الملف ده للمطور بدل الصور.
+echo   Send this file to the developer instead of photos.
 echo ================================================================
 pause
 exit /b 0
