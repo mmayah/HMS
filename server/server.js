@@ -1677,7 +1677,10 @@ const DOC_SECRET=['salary','pct','payModel','payPct','commission'];
 
 function userPages(u) {
   if (!u) return [];
-  if (u.role === 'admin') return null;                 // null = كل حاجة
+  /* 0.36.221: المطور (GAMA) ومدير المستشفى كل المجموعات بالدور — perm المخزنة
+     لحساب gama كانت ['devset'] بس فكانت الكتابة على بيانات المستشفى بتترفض 403
+     رغم إن الواجهة فاتحة كل الصفحات. null = كل حاجة. الشات الخاص يفضل مفلتر بالهوية. */
+  if (u.role === 'admin' || u.role === 'dev') return null;
   const p = (u.perm && Array.isArray(u.perm.pages)) ? u.perm.pages.slice() : [];
   return p;
 }
@@ -1714,7 +1717,7 @@ const BOOT_HEAVY = ['patients', 'appts', 'admissions', 'er', 'surgeries', 'invoi
 const DEV_BOOT = ['clinics', 'doctors', 'services', 'departments', 'units', 'items', 'employees', 'beds'];
 function filterState(u, stObj, exclude) {
   const pages = userPages(u);
-  const all = pages === null || (u && u.role === 'dev');   /* المطور بيقرأ كل حاجة عشان شاشة إعداداته تشتغل، ومش بيكتب بيانات مستشفى */
+  const all = pages === null || (u && u.role === 'dev');   /* المطور والمدير كل حاجة قراءة وكتابة بالدور */
   const mods = effMods(stObj);
   const off = offColls(mods);
   const out = Object.create(null);
