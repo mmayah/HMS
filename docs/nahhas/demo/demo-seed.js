@@ -180,7 +180,7 @@
       hash: '41b1c5b7c6a71e3d4d4a8a3c5646c2e1bb9ed404cbc89e0f034f3ef1c6c65f31',
       disabled: false,
       perm: {
-        pages: ['today', 'chat', 'patients', 'queue', 'inpatient', 'er', 'or', 'orders', 'pharmacy'],
+        pages: ['today', 'chat', 'patients', 'queue', 'inpatient', 'board', 'nursing', 'er', 'or', 'orders', 'lab', 'rad', 'pharmacy', 'incubators'],
         acts: ['chatUse', 'patientEdit', 'admit', 'erIntake', 'orBook', 'orderAdd', 'labVerify',
           'noteAdd', 'orManage', 'rxNew', 'medEdit', 'chargeAdd', 'incEdit', 'reqNew']
       },

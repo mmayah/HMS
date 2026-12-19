@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.220';
+const APP_VER='0.36.222';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -694,19 +694,19 @@ const UKEY='hms.users.demo', SKEY='hms.session.demo', HITER=150000;
 const PAGE_DEF=[['today','الرئيسية'],['devset','GAMA SOLUTIONS'],['patients','المرضى'],['queue','العيادات'],['inpatient','الداخلي'],['nursing','التمريض'],['er','الطوارئ'],['or','العمليات'],['orders','الطلبات'],['lab','المعمل'],['rad','الأشعة'],['materials','المشتريات'],['suppliers','الموردين'],['insurance','الشركات'],['claims','المطالبات'],['hr','الموظفين'],['board','لوحة الغرف'],['empdocs','مستندات الموظفين'],['ins','التأمينات الاجتماعية'],['leaves','الإجازات'],['ot','الوقت الإضافي'],['pen','الجزاءات والمكافآت'],['custody','العهد'],['units','الهيكل التنظيمي'],['jobdesc','الوصف الوظيفي'],['attdirect','البصمة المباشرة'],['attdev','جهاز البصمة'],['attset','إعداد الحضور'],['shiftgrid','توزيع الورديات'],['shiftswap','تبديل الورديات'],['honor','لوحة الشرف'],['payroll','المرتبات'],['invoices','الفواتير'],['stock','المخزون'],['itemsimport','استيراد أصناف'],['reception','الاستقبال'],['stkloc','أماكن التخزين'],['pharmacy','الصيدلية'],['accounts','الحسابات'],['reports','التقارير'],['kpi','مؤشرات التشغيل'],['activity','مركز النشاط'],['incidents','الحوادث'],['assets','الأصول والإهلاك'],['capital','رأس المال'],['shareholders','المساهمين والأسهم'],['boardmtg','اجتماعات المجلس'],['einvoice','الفاتورة الإلكترونية'],['maintenance','الصيانة والأجهزة'],['quality','الجودة'],['calibration','معايرة الأجهزة'],['infection','ترصد العدوى'],['incubators','الحضانات'],['morgue','المشرحة'],['ambulance','الإسعاف'],['banks','الخزينة والبنوك'],['petty','العهد النثرية'],['att','الحضور والانصراف'],['shifts','الورديات'],['attimp','استيراد بصمات'],['attmobile','بصمة موبايل'],['attunmatched','بصمات غير مطابقة'],['ct','العضويات والعقود'],['mkt','التسويق والافتتاح'],['meals','المطبخ والوجبات'],['chat','الشات'],['settings','الإعدادات']];
 const ACT_DEF=[['expApprove','اعتماد مصروف'],['periodClose','فتح/قفل فترة مالية'],['jrnlEdit','تعديل قيد مرحّل'],['shiftEdit','تعديل الورديات'],['patientEdit','إضافة / تعديل مريض'],['chargeAdd','تحميل خدمة على حساب المريض'],['medEdit','الملف الطبي (تشخيص/حساسية/خطة/موافقة)'],['incEdit','سجل الحوادث والأمراض المعدية'],['invNew','إنشاء فاتورة'],['discount','عمل خصم'],['delInv','حذف فاتورة'],['collect','تحصيل مبلغ'],['stockEdit','تعديل المخزون'],['expense','تسجيل مصروف'],['closeDay','إقفالة اليوم'],['admit','تنويم / إخلاء مريض'],['erIntake','استقبال طوارئ'],['orBook','حجز عملية'],['orderAdd','طلبات معمل وأشعة'],['supplierEdit','الموردين'],['poNew','أمر شراء'],['poApprove','اعتماد أمر شراء'],['poSend','تسجيل إرسال أمر للمورد'],['poRecv','استلام مشتريات'],['poRecvCancel','إلغاء استلام'],['poCancelOrder','إلغاء أمر شراء'],['reqNew','طلب شراء داخلي'],['reqApprove','اعتماد طلب شراء داخلي'],['rfqNew','طلب عرض سعر'],['rfqQuote','تسجيل عرض مورد'],['rfqPick','اختيار عرض'],['issueDept','صرف للمخزن بالأقسام'],['empEdit','ملفات الموظفين'],['attMark','تسجيل حضور'],['payrollRun','كشف الرواتب'],['payerEdit','الشركات والتأمين'],['jrnlNew','تسوية يدوية'],['jrnlDel','حذف تسوية يدوية'],['labDraw','سحب عينة'],['labResult','إدخال نتيجة'],['labVerify','اعتماد نتيجة'],['labTest','كتالوج الفحوصات'],['claimNew','إنشاء مطالبة'],['claimSubmit','تقديم مطالبة'],['claimApprove','اعتماد مطالبة'],['claimPay','تحصيل مطالبة'],['vitalAdd','تسجيل علامات حيوية'],['medGive','إعطاء دواء'],['noteAdd','ملاحظة تمريض'],['handover','تسليم وردية'],['orManage','إدارة العمليات'],['rxNew','كتابة روشتة'],['rxDispense','صرف روشتة'],['pharmReturn','مرتجع صيدلية'],['leaveApprove','اعتماد إجازة'],['otApprove','اعتماد إضافي'],['penApprove','اعتماد جزاء/مكافأة'],['unitEdit','الهيكل التنظيمي'],['empDocEdit','مستندات الموظفين'],['insEdit','التأمينات الاجتماعية'],['countDo','جرد المخزون (عدّ)'],['countApprove','اعتماد فروق الجرد'],['custodyEdit','تسجيل وإرجاع العهد'],['chatUse','الشات'],['instrSend','إرسال تعليمات'],['chatAdmin','إدارة مجموعات الشات'],['deptEdit','سجلات الأقسام (أصول/صيانة/جودة/حضانات/مشرحة/إسعاف)'],['cashEdit','الخزينة والبنوك'],['roomRate','إدارة أسعار الغرف'],['updateSys','تحديث البرنامج'],['refund','رد نقدي لمرتجع'],['cfgEdit','إعدادات البرنامج'],['priceEdit','قائمة الأسعار والخدمات']];
 const ROLES={
- reception:{label:'استقبال',pages:['today','chat','reception','patients','queue','follow','inpatient','board','er','orders','invoices'],acts:['chatUse','patientEdit','invNew','collect','erIntake','orderAdd','chargeAdd','admit']},
- doctor:{label:'دكتور',pages:['today','chat','patients','queue','inpatient','er','or','orders','pharmacy'],acts:['chatUse','patientEdit','admit','erIntake','orBook','orderAdd','labVerify','noteAdd','orManage','rxNew','medEdit','chargeAdd','incEdit','reqNew']},
- nurse:{label:'تمريض',pages:['today','chat','patients','queue','inpatient','nursing','er','orders','stock'],acts:['chatUse','patientEdit','orderAdd','issueDept','labDraw','vitalAdd','medGive','noteAdd','handover','custodyEdit','incEdit','reqNew']},
- pharmacist:{label:'صيدلي',pages:['today','chat','patients','orders','stock','pharmacy','invoices'],acts:['chatUse','stockEdit','rxNew','rxDispense','pharmReturn','countDo','custodyEdit','refund']},
- lab:{label:'فني معمل',pages:['today','chat','patients','orders','lab'],acts:['chatUse','labDraw','labResult','orderAdd','labTest']},
- radiology:{label:'فني أشعة',pages:['today','chat','patients','orders','rad'],acts:['chatUse','labDraw','labResult','orderAdd','labTest']},
- purch:{label:'مشتريات ومخزن',pages:['today','chat','materials','stock','stkloc','reports'],acts:['chatUse','supplierEdit','poNew','poSend','poRecv','poRecvCancel','reqNew','rfqNew','rfqQuote','issueDept','countDo','stockEdit']},
- cashier:{label:'محاسب / خزينة',pages:['today','chat','patients','invoices','accounts','banks','reports','petty'],acts:['chatUse','collect','expense','closeDay','invNew','jrnlNew','cashEdit','refund','custodyEdit']},
- fin:{label:'مدير مالي',pages:['today','chat','materials','stock','accounts','banks','reports','invoices','kpi','activity'],acts:['chatUse','supplierEdit','poNew','expense','expApprove','closeDay','collect','jrnlNew','jrnlDel','jrnlEdit','cashEdit','countApprove','periodClose','refund','stockEdit']},
- hr:{label:'موارد بشرية',pages:['today','chat','hr','payroll','att','attimp','attmobile','attdev','attset','attunmatched','shifts','shiftgrid','shiftswap','leaves','ot','pen','empdocs','ins','units'],acts:['chatUse','empEdit','attMark','payrollRun','leaveApprove','otApprove','penApprove','unitEdit','empDocEdit','insEdit','shiftEdit']},
- quality:{label:'جودة ومكافحة عدوى',pages:['today','chat','quality','incidents','calibration','infection','incubators','morgue','ambulance','reports'],acts:['chatUse','incEdit','deptEdit']},
- maint:{label:'صيانة وأصول',pages:['today','chat','assets','maintenance','calibration','stock'],acts:['chatUse','deptEdit','issueDept']},
- claims:{label:'مسؤول مطالبات',pages:['today','chat','patients','insurance','claims','reports'],acts:['chatUse','claimNew','claimSubmit','claimApprove','claimPay']},
+ reception:{label:'استقبال',pages:['today','chat','reception','patients','queue','inpatient','board','er','orders','invoices','ambulance'],acts:['chatUse','patientEdit','invNew','collect','erIntake','orderAdd','chargeAdd','admit']},
+ doctor:{label:'دكتور',pages:['today','chat','patients','queue','inpatient','board','nursing','er','or','orders','lab','rad','pharmacy','incubators'],acts:['chatUse','patientEdit','admit','erIntake','orBook','orderAdd','labVerify','noteAdd','orManage','rxNew','medEdit','chargeAdd','incEdit','reqNew']},
+ nurse:{label:'تمريض',pages:['today','chat','patients','queue','inpatient','board','nursing','er','or','orders','stock','incubators','meals'],acts:['chatUse','patientEdit','orderAdd','issueDept','labDraw','vitalAdd','medGive','noteAdd','handover','custodyEdit','incEdit','reqNew']},
+ pharmacist:{label:'صيدلي',pages:['today','chat','patients','orders','stock','stkloc','pharmacy','invoices'],acts:['chatUse','stockEdit','rxNew','rxDispense','pharmReturn','countDo','custodyEdit','refund','issueDept','reqNew']},
+ lab:{label:'فني معمل',pages:['today','chat','patients','orders','lab','stock'],acts:['chatUse','labDraw','labResult','orderAdd','labTest','reqNew','issueDept']},
+ radiology:{label:'فني أشعة',pages:['today','chat','patients','orders','rad','stock'],acts:['chatUse','labDraw','labResult','orderAdd','labTest','reqNew','issueDept']},
+ purch:{label:'مشتريات ومخزن',pages:['today','chat','materials','suppliers','stock','stkloc','itemsimport','custody','reports'],acts:['chatUse','supplierEdit','poNew','poSend','poRecv','poRecvCancel','poCancelOrder','reqNew','rfqNew','rfqQuote','rfqPick','issueDept','countDo','stockEdit','custodyEdit']},
+ cashier:{label:'محاسب / خزينة',pages:['today','chat','patients','invoices','einvoice','insurance','claims','accounts','banks','reports','petty','custody'],acts:['chatUse','collect','expense','closeDay','invNew','jrnlNew','cashEdit','refund','custodyEdit','claimPay']},
+ fin:{label:'مدير مالي',pages:['today','chat','materials','suppliers','stock','accounts','banks','petty','reports','invoices','einvoice','insurance','claims','kpi','activity','assets','capital','custody'],acts:['chatUse','supplierEdit','poNew','poApprove','reqApprove','rfqPick','expense','expApprove','closeDay','collect','jrnlNew','jrnlDel','jrnlEdit','cashEdit','countApprove','periodClose','refund','stockEdit','payerEdit','claimApprove','claimPay','custodyEdit']},
+ hr:{label:'موارد بشرية',pages:['today','chat','hr','honor','payroll','att','attimp','attmobile','attdev','attdirect','attset','attunmatched','shifts','shiftgrid','shiftswap','leaves','ot','pen','empdocs','ins','units','jobdesc','custody','reports'],acts:['chatUse','empEdit','attMark','payrollRun','leaveApprove','otApprove','penApprove','unitEdit','empDocEdit','insEdit','shiftEdit','custodyEdit']},
+ quality:{label:'جودة ومكافحة عدوى',pages:['today','chat','quality','incidents','maintenance','calibration','infection','incubators','morgue','ambulance','reports','kpi','activity'],acts:['chatUse','incEdit','deptEdit']},
+ maint:{label:'صيانة وأصول',pages:['today','chat','assets','capital','maintenance','calibration','ambulance','stock','stkloc','suppliers','reports'],acts:['chatUse','deptEdit','issueDept','stockEdit','countDo','reqNew']},
+ claims:{label:'مسؤول مطالبات',pages:['today','chat','patients','invoices','insurance','claims','reports'],acts:['chatUse','claimNew','claimSubmit','claimApprove','claimPay','payerEdit']},
  admin:{label:'مدير المستشفى',pages:[],acts:[]},
  dev:{label:'مطور (GAMA)',pages:['devset'],acts:[]},
  user:{label:'مخصص',pages:['today'],acts:[]}};
@@ -1005,13 +1005,15 @@ function patGuard(s,pid){
  return '<div class=crumb><a href="#" onclick="go(\'patients\');return false">← المرضى</a></div>'
   +'<div class=panel><p class=hint>هذا الملف غير متاح لحسابك — المريض مش من مرضاك. لو ده غلط، كلم المدير يربط حسابك بسجل الطبيب.</p></div>'}
 function canPage(p){const u=curUser();if(!u)return false;
- /* 0.36.93: صفحة إعدادات المطور (GAMA SOLUTIONS) لحساب المطور بس — مش للمدير ولا أي دور تاني */
- if(p==='devset')return u.role==='dev';   /* 0.36.100: صفحة المطور للمطور بس — المدير مش بيشوفها */
+ /* 0.36.222: المطور (GAMA) يفتح كل حاجة، ومدير المستشفى يفتح كل صفحات المستشفى —
+    قفل وحدة اختيارية بيخفيها عن الموظفين بس، مش عن المدير/المطور اللي بيفتحوها ويقفلوها.
+    الاستثناء الوحيد: صفحة GAMA للمطور بس. */
+ if(p==='devset')return u.role==='dev';
+ if(u.role==='admin'||u.role==='dev')return true;
  if(!modPageOn(p))return false;
  const par=PAGE_PARENT[p];if(par&&!modPageOn(par))return false;
- if(u.role==='admin'||u.role==='dev')return true;
- return u.perm.pages.includes(p)}
-function canAct(a){const u=curUser();if(!u)return false;if(u.role==='admin'||u.role==='dev')return true;return u.perm.acts.includes(a)}
+ return (u.perm.pages||[]).includes(p)}
+function canAct(a){const u=curUser();if(!u)return false;if(u.role==='admin'||u.role==='dev')return true;return (u.perm.acts||[]).includes(a)}
 /* 0.36.124: رسالة منع مفهومة — بتقول مين يقدر يعمل الإجراء بدل «ليست لديك صلاحية» */
 const ACT_WHO={patientEdit:'تسجيل وتعديل بيانات المرضى',chargeAdd:'تحميل خدمة على حساب المريض',medEdit:'الملف الطبي',incEdit:'سجل الحوادث',invNew:'إنشاء فاتورة',discount:'عمل خصم',delInv:'حذف فاتورة',collect:'تحصيل مبلغ',stockEdit:'تعديل المخزون',expense:'تسجيل مصروف',closeDay:'إقفالة اليوم',admit:'التنويم والإخلاء',erIntake:'استقبال طوارئ',orBook:'حجز عمليات',orderAdd:'طلبات المعمل والأشعة',supplierEdit:'الموردين',poNew:'أوامر الشراء',poApprove:'اعتماد أمر شراء',poSend:'إرسال أمر للمورد',poRecv:'استلام المشتريات',poRecvCancel:'إلغاء استلام',poCancelOrder:'إلغاء أمر شراء',reqNew:'طلب شراء داخلي',reqApprove:'اعتماد طلب شراء',rfqNew:'طلب عرض سعر',rfqQuote:'تسجيل عرض مورد',rfqPick:'اختيار عرض',issueDept:'صرف المخزون للأقسام',empEdit:'ملفات الموظفين',attMark:'تسجيل الحضور',payrollRun:'كشف الرواتب',payerEdit:'الشركات والتأمين',jrnlNew:'التسويات اليدوية',jrnlDel:'حذف تسوية يدوية',labDraw:'سحب العينات',labResult:'إدخال النتائج',labVerify:'اعتماد النتائج',labTest:'كتالوج الفحوصات',claimNew:'المطالبات',claimSubmit:'تقديم مطالبة',claimApprove:'اعتماد مطالبة',claimPay:'تحصيل مطالبة',vitalAdd:'العلامات الحيوية',medGive:'إعطاء الدواء',noteAdd:'ملاحظات التمريض',handover:'تسليم الوردية',orManage:'إدارة العمليات',rxNew:'الروشتات',rxDispense:'صرف الروشتات',pharmReturn:'مرتجع الصيدلية',leaveApprove:'اعتماد الإجازات',otApprove:'اعتماد الإضافي',penApprove:'اعتماد الجزاءات',unitEdit:'الهيكل التنظيمي',empDocEdit:'مستندات الموظفين',insEdit:'التأمينات',countDo:'جرد المخزون',countApprove:'اعتماد فروق الجرد',custodyEdit:'العهد',chatUse:'الشات',instrSend:'إرسال التعليمات',chatAdmin:'إدارة الشات',deptEdit:'سجلات الأقسام',cashEdit:'الخزينة والبنوك',roomRate:'أسعار الغرف',updateSys:'تحديث البرنامج',refund:'الرد النقدي',cfgEdit:'إعدادات البرنامج',priceEdit:'قائمة الأسعار والخدمات'};
 function noPerm(act){
@@ -1152,7 +1154,7 @@ function bootAuth(){const us=usersStore();if(!us.users.length)return renderSetup
 /* ===== إدارة المستخدمين ===== */
 /* مصفوفة الصلاحيات: كل الشاشات × كل المستخدمين */
 function permCell(u,k,kind){
- const on=u.role==='admin'||(kind==='page'?(u.perm.pages||[]).includes(k):(u.perm.acts||[]).includes(k));
+ const on=u.role==='dev'||(u.role==='admin'&&!(kind==='page'&&k==='devset'))||(kind==='page'?(u.perm.pages||[]).includes(k):(u.perm.acts||[]).includes(k));
  return on?'<span class=ok>✓</span>':'<span class=hint>—</span>'}
 function VPerms(){if(!isAdmin())return '<div class=panel><p class=hint>مصفوفة الصلاحيات للمدير بس.</p></div>';const us=usersStore().users.slice().sort((a,b)=>String(a.u).localeCompare(String(b.u)));
  const heads=[{t:'الشاشة',w:'22%'}].concat(us.map(u=>({t:u.name||u.u})));
@@ -1160,7 +1162,7 @@ function VPerms(){if(!isAdmin())return '<div class=panel><p class=hint>مصفو�
  const rowsA=ACT_DEF.map(([k,l])=>[{html:esc(l)}].concat(us.map(u=>({html:permCell(u,k,'act')}))));
  return '<div class=crumb><a href="#" onclick="go(\'settings\');return false">← الإعدادات</a></div>'
  +'<div class=panel><h3>🔐 مصفوفة الصلاحيات</h3>'
- +'<p class=hint>الصفوف = الشاشات والأزرار. الأعمدة = المستخدمين. ✓ تعني مسموح، — تعني ممنوع. المدير لديه كل الصلاحيات دائمًا.</p>'
+ +'<p class=hint>الصفوف = الشاشات والأزرار. الأعمدة = المستخدمين. ✓ تعني مسموح، — تعني ممنوع. المطور (GAMA) لديه كل الصلاحيات، ومدير المستشفى كل صلاحيات المستشفى (ما عدا صفحة GAMA) — دائمًا وبالدور، مش بتتعدل من هنا.</p>'
  +'<div class=fbtns><button class="add sm" onclick="go(\'perms-print\')">'+ICO.printer+' طباعة المصفوفة</button>'
  +'<button class="add sm grey" onclick="go(\'settings\')">رجوع</button></div></div>'
  +'<div class=sec><h3>الشاشات</h3>'+PRINT.tbl(heads,rows)+'</div>'
@@ -1182,21 +1184,22 @@ function VUsers(){const us=usersStore();
  if(!isAdmin())return '<div class=panel><p class=hint>شاشة المستخدمين والصلاحيات للمدير بس.</p></div>';
  /* 0.36.105: حساب المطور مش ظاهر في قايمة المستخدمين غير للمطور */
  const _vu=isDevU()?us.users:us.users.filter(x=>x.role!=='dev');
- let h='<h3>المستخدمين</h3><div class=panel><p class=hint>كل مستخدم يرى الصفحات والأزرار التي تحددها له. المدير يرى كل شيء.</p>';
+ let h='<h3>المستخدمين</h3><div class=panel><p class=hint>كل مستخدم يرى الصفحات والأزرار التي تحددها له. المطور (GAMA) يرى كل شيء، ومدير المستشفى يرى كل صفحات المستشفى.</p>';
  h+=_vu.map(u=>'<div class=invrow><span class=no>'+esc(u.u)+'</span><span class=m><b>'+esc(u.name||u.u)+'</b><br><small>'
   +(u.role==='admin'?'مدير':(ROLES[u.role]?ROLES[u.role].label:'موظف'))+(u.disabled?' · متوقف':'')+' · '
-  +(u.role==='admin'?'كل الصلاحيات':(u.perm.pages.length+' صفحة'))+'</small></span>'
+  +((u.role==='admin'||u.role==='dev')?'كل الصلاحيات':(u.perm.pages.length+' صفحة'))+'</small></span>'
   +'<button class="add sm" onclick="go(\'user-'+encodeURIComponent(u.u)+'\')">تعديل</button></div>').join('');
  h+='<div class=fbtns><button class="add sm" onclick="go(\'user-new\')">➕ مستخدم جديد</button>'
   +'<button class="add sm grey" onclick="go(\'perms\')">🔐 مصفوفة الصلاحيات</button></div></div>';
  h+='<h3>الأدوار وصلاحياتها</h3><div class=panel><p class=hint>دي الأدوار الجاهزة — تختار الدور للمستخدم فيتعين له الصلاحيات دي، وتقدر تعدّلها بعدين من مصفوفة الصلاحيات.</p>'
   +Object.entries(ROLES).map(([k,v])=>{
-    if(k==='admin'||k==='user')return '';
+    if(k==='admin'||k==='dev'||k==='user')return '';
     const acts=(v.acts||[]).map(a=>{const d=ACT_DEF.find(x=>x[0]===a);return d?d[1]:a});
     return '<div class=invrow><span class=no><b>'+esc(v.label)+'</b></span><span class=m><small>'
       +(v.pages||[]).length+' صفحة · '+(v.acts||[]).length+' صلاحية'
       +(acts.length?'<br>'+esc(acts.slice(0,10).join(' · '))+(acts.length>10?' …':''):'')+'</small></span></div>'}).join('')
-  +'<div class=invrow><span class=no><b>مدير النظام</b></span><span class=m><small>كل الصفحات وكل الصلاحيات — ومش بيتقفل</small></span></div>'
+  +'<div class=invrow><span class=no><b>مطور (GAMA)</b></span><span class=m><small>كل الصفحات وكل الصلاحيات بما فيها الصيانة والمعايرة والإعدادات وصفحة GAMA</small></span></div>'
+  +'<div class=invrow><span class=no><b>مدير المستشفى</b></span><span class=m><small>كل صفحات المستشفى وكل الصلاحيات — إدارة المستخدمين والأجهزة والنسخ والتحديث — ما عدا صفحة GAMA</small></span></div>'
   +'<div class=invrow><span class=no><b>مخصص</b></span><span class=m><small>تبدأ فاضية وتحدد الصلاحيات بنفسك</small></span></div>'
   +'</div>';
  return h}
@@ -17709,7 +17712,7 @@ function roleTasks(u){
   fin:[['الفواتير','invoices','inv'],['الحسابات','accounts','acc'],['الخزينة والبنوك','banks','bank'],['التقارير','reports','rep'],['مؤشرات التشغيل','kpi','rep'],['المشتريات','materials','box'],['مركز النشاط','activity','rep']],
   pharmacist:[['الصيدلية والروشتات','pharmacy','pill'],['المخزون','stock','stock'],['الفواتير','invoices','inv'],['بحث مريض','patients','users'],['الشات','chat','chat']],
   lab:[['طلبات المعمل','orders','orders'],['المعمل والأشعة','lab','lab'],['بحث مريض','patients','users'],['الشات','chat','chat']],
-  radiology:[['طلبات الأشعة','orders','orders'],['المعمل والأشعة','lab','lab'],['بحث مريض','patients','users'],['الشات','chat','chat']],
+  radiology:[['طلبات الأشعة','orders','orders'],['الأشعة','rad','lab'],['بحث مريض','patients','users'],['الشات','chat','chat']],
   hr:[['الموظفين والحضور','hr','hr'],['الحضور والانصراف','att','clock'],['المرتبات','payroll','cash'],['الإجازات','leaves','cal'],['الورديات','shifts','clock'],['مستندات الموظفين','empdocs','doc'],['التأمينات','ins','heart']],
   purch:[['المشتريات','materials','box'],['موردو المشتريات وكشوفهم','suppliers','box'],['المخزون','stock','stock'],['أماكن التخزين','stkloc','stock'],['التقارير','reports','rep']],
   quality:[['الجودة','quality','shield'],['الحوادث','incidents','inc'],['مكافحة العدوى','infection','shield'],['المعايرة','calibration','gear'],['التقارير','reports','rep']],
@@ -17717,7 +17720,7 @@ function roleTasks(u){
   claims:[['المطالبات','claims','claims'],['الشركات والتأمين','insurance','shield'],['بحث مريض','patients','users'],['التقارير','reports','rep']],
   reception:[['مريض جديد','patient-new','users','patientEdit'],['حجز عيادة','queue','queue'],['فاتورة جديدة','inv-new','inv','invNew'],['بحث مريض','patients','users'],['الطوارئ','er','er']]
  };
- const items=(T[role]||T.admin).filter(x=>canPage(x[1]==='patient-new'?'patients':(x[1]==='inv-new'?'invoices':x[1]))&&(!x[3]||canAct(x[3]))).slice(0,7);
+ const items=((role==='dev'||role==='admin')?T.admin:(T[role]||[])).filter(x=>canPage(x[1]==='patient-new'?'patients':(x[1]==='inv-new'?'invoices':x[1]))&&(!x[3]||canAct(x[3]))).slice(0,7);
  if(!items.length)return '';
  const roleName=(ROLES[role]&&ROLES[role].label)||'شغلك';
  return '<section class=role-tasks aria-label="اختصارات '+esc(roleName)+'"><div class=role-tasks-h><b>شغلّك السريع</b><span>'+esc(roleName)+' · أهم المهام دلوقتي</span></div><div class=role-task-grid>'
@@ -18338,7 +18341,7 @@ function VDevSet(){
  return h}
 function VSettings(){
   const counts={};SET_CATS.forEach(c=>counts[c.k]=setCount(c.k));
-  const cards=SET_CATS.filter(c=>counts[c.k]&&(isDevU()||(c.k!=='backup'&&c.k!=='dev'))).map(c=>
+  const cards=SET_CATS.filter(c=>counts[c.k]&&(isAdmin()||(c.k!=='backup'&&c.k!=='dev'))) /* 0.36.222: مدير المستشفى يشوف النسخ والسيرفر زي المطور */.map(c=>
     '<button class=setcard data-k="'+c.k+'" data-txt="'+esc((c.t+' '+c.d+' '+(setChunks()[c.k]||[]).map(setTitleOf).join(' ')).toLowerCase())+'" onclick="go(\'settings-'+c.k+'\')">'
     +'<span class=setico>'+c.i+'</span>'
     +'<span class=settxt><b>'+esc(c.t)+'</b><em>'+esc(c.d)+'</em></span>'
@@ -18378,8 +18381,12 @@ function VSettingsSection(key){
    let _all='';try{_all=VSettingsAll()}catch(e){_all='';}
    if(!isDevU()){_all=String(_all).split(/(?=<h3>)/).filter(ch=>{const t=setTitleOf(ch);return !(ch.trim()&&isSensitiveTitle(t))}).join('')}
    return bar+'<div class=setall>'+_all+'</div>'}
-  const parts=(setChunks()[key]||[]);
-  return bar+(parts.length?parts.join(''):'<div class=panel><p class=hint>لا توجد إعدادات في القسم ده.</p></div>');
+  let parts=(setChunks()[key]||[]);
+  /* 0.36.222: جدول النسخ للمدير والمطور؛ أقسام المطور السرية (إيميل/سحابة/تشفير) للمطور بس */
+  if(!isDevU())parts=parts.filter(ch=>{const t=setTitleOf(ch);return !(ch.trim()&&isSensitiveTitle(t))});
+  let extra='';
+  if(key==='backup'&&isAdmin()){extra=bkSchedPanel();setTimeout(()=>{try{loadBkSched()}catch(e){}},40)}
+  return bar+extra+(parts.length?parts.join(''):'<div class=panel><p class=hint>لا توجد إعدادات في القسم ده.</p></div>');
 }
 
 /* ============================================================
