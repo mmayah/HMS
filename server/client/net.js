@@ -21,10 +21,13 @@
   var SEQ = null, EPOCH = null, SIG = null;
   var GEN = 0;              /* بيزيد مع الخروج/تبديل المستخدم — أي رد سحب قديم بيترمي */
   var pullBusy = null, pullQueued = null, pullQueuedMode = null, pullReqN = 0;
-  /* HMS fast first load: heavy collections arrive in background chunks after
-     login/home is already interactive. Until a collection finishes it is in
-     DEFERRED: buildPayload skips it entirely (no deletes, no partial saves). */
-  var DEFERRED = new Set(), LOADING = false, LOADP = null, LOADPCT = 0;
+  /* 0.36.232 stability/lazy: heavy history does NOT load at login at all.
+     DEFERRED = lazy collections not yet loaded (only today's slice present).
+     A page loads its collections on open via NH.ensure(). While lazy:
+     new/edited known rows may save, deletes are suppressed (partial view
+     can never delete unseen history). */
+  var DEFERRED = new Set(), LOADING = false, LOADP = null, LOADPCT = 0, LOADCOLL = '';
+  var LAZY_COUNTS = {}, ENSURE_P = {};
   var pullFailN = 0, pullRetryT = null, nextPullAt = 0, verBusy = null, pollFailN = 0, nextPollAt = 0, lastFocusCheck = 0;
 
   /* ---------- أدوات ---------- */
@@ -128,7 +131,7 @@
   async function cacheSave(){
     if(!S||LOADING)return;
     try{
-      var meta={seq:SEQ,epoch:EPOCH,sig:SIG,ver:VER,users:USERS,writable:WRITABLE,at:Date.now(),colls:[]};
+      var meta={seq:SEQ,epoch:EPOCH,sig:SIG,ver:VER,users:USERS,writable:WRITABLE,at:Date.now(),colls:[],lazy:[...DEFERRED],seen:Object.keys(SEEN),counts:LAZY_COUNTS};
       for(var i=0;i<colls().length;i++){var c=colls()[i];
         if(Array.isArray(S[c])&&S[c].length){meta.colls.push(c);
           await cachePut(cacheKey()+'|'+c,JSON.stringify(S[c]));await sleep(0)}}
@@ -137,7 +140,7 @@
       await cachePut(cacheKey()+'|meta',meta);
     }catch(e){}
   }
-  function okBar() { lastOkAt = Date.now(); if (LOADING) { setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%'); prog(LOADPCT,'بيحمّل '+(COLL_AR[coll]||coll)); return; } setBar('ok', 'متصل بالسيرفر · محفوظ ' + hhmm()); }
+  function okBar() { lastOkAt = Date.now(); if (LOADING) { setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%'); prog(LOADPCT, LOADCOLL ? 'بيحمّل '+(COLL_AR[LOADCOLL]||LOADCOLL) : 'بيحمّل باقي البيانات'); return; } setBar('ok', 'متصل بالسيرفر · محفوظ ' + hhmm()); }
 
   /* ---------- قواعد البيانات في الذاكرة ---------- */
   function setBase(remote, keepBase) {
@@ -189,7 +192,7 @@
     colls().forEach(function (c) {
       /* 0.36.130: نبعت المجموعات المسموح بيها بس. لو القايمة لسه ما وصلتش، نبعت اللي السيرفر بعتهالنا فعلاً —
          كده البيانات الافتراضية المحلية لمجموعات ممنوعة (حسابات/بنوك/بنود مصروف) ما تتبعتش وتضيّع الحفظ. */
-      if (DEFERRED.has(c)) return;   /* لسه بيتحمّل في الخلفية — ممنوع حفظ/حذف جزئي */
+      var _lazy = DEFERRED.has(c);   /* كسول: حفظ جديد/معدّل معروف مسموح، حذف ممنوع */
       if (_wr === undefined) { if (!SEEN[c]) return; }
       else if (_wr && _wr.indexOf(c) < 0) return;
       var b = BASE.get(c) || new Map();
@@ -238,6 +241,7 @@
         }
       });
       var rm = [];
+      if (_lazy) { if (rm.length) del[c] = rm; return; }   /* مفيش حذف من عرض جزئي أبدًا */
       /* 0.34.0: مسح سطور مسموح بس للمجموعات اللي السيرفر بعتهالنا في الجلسة دي.
          كده مستخدم مش من حقه يشوف مجموعة مستحيل يمسحها، والسيرفر لو رجّع بيانات أقل مفيش مسح بالغلط. */
       if (SEEN[c]) b.forEach(function (v, id) { if (!cur.has(id)) rm.push(id); });
@@ -595,7 +599,7 @@
   }
 
   function mergeRemote(remote) {
-    Object.keys(remote || {}).forEach(function (k) { SEEN[k] = 1; });
+    Object.keys(remote || {}).forEach(function (k) { SEEN[k] = 1; DEFERRED.delete(k); });
     if (!S) { S = remote; setBase(remote); return true; }
     var md = metaDirtyOf();
     var oldMB = { cfg: MB.cfg, govs: MB.govs, ids: MB.ids };
@@ -966,67 +970,71 @@
       '<button onclick="location.reload()">حاول تاني</button></div>';
   }
 
-  function startDeferredLoad(deferred, gen) {
-    LOADING = true; LOADPCT = 0;
-    var total = deferred.reduce(function (a, d) { return a + (+d.count || 0); }, 0) || 1;
-    var doneRows = 0;
-    setBar('work', 'بيحمّل باقي البيانات في الخلفية… 0%'); prog(0,'بداية التحميل');
-    LOADP = (async function () {
+  /* تحميل مجموعة كسولة واحدة عند فتح صفحتها — دفعات 1000 بتنازل، شريط تقدم،
+     دمج من غير ما يغطي تعديل محلي، وبعد الاكتمال بس تبقى قابلة للحذف. */
+  function loadColl(coll, gen) {
+    if (!DEFERRED.has(coll)) return Promise.resolve(true);
+    if (ENSURE_P[coll]) return ENSURE_P[coll];
+    var total = Math.max(1, +LAZY_COUNTS[coll] || 1), doneRows = 0;
+    ENSURE_P[coll] = (async function () {
+      LOADING = true; LOADCOLL = coll; LOADPCT = 0;
+      setBar('work', 'بيحمّل ' + (COLL_AR[coll] || coll) + '… 0%'); prog(0, 'بيحمّل ' + (COLL_AR[coll] || coll));
       try {
-        for (var di = 0; di < deferred.length; di++) {
-          var coll = deferred[di].coll, after = 0, tries = 0;
-          var have = new Set((S[coll] || []).map(function (x) { return +x.id; }));
-          if (!S._del || typeof S._del !== 'object') S._del = {};
-          var b = BASE.get(coll); if (!b) { b = new Map(); BASE.set(coll, b); }
-          var sb = SBASE.get(coll); if (!sb) { sb = new Map(); SBASE.set(coll, sb); }
-          for (;;) {
-            if (gen !== GEN || !TOKEN) return;
-            var r;
-            try {
-              r = await req('/api/boot-chunk?coll=' + encodeURIComponent(coll) + '&after=' + after + '&limit=1000', { timeout: 60000 });
-              tries = 0;
-            } catch (e) {
-              if (++tries > 5) throw e;
-              await sleep(1500 * tries); continue;
-            }
-            if (gen !== GEN || !TOKEN) return;
-            (r.rows || []).forEach(function (row) {
-              var id = +row.id, j = JSON.stringify(row);
-              if (!b.has(id)) b.set(id, j);
-              if (!sb.has(id)) sb.set(id, j);
-              if (have.has(id)) return;   /* صف محلي جديد/معدّل أثناء التحميل يفضل زي ما هو */
-              have.add(id);
-              if (row.deleted) { (S._del[coll] = S._del[coll] || []).push(row); }
-              else S[coll].push(row);
-            });
-            doneRows += (r.rows || []).length;
-            LOADPCT = Math.min(99, Math.floor(doneRows * 100 / total));
-            setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%');
-            after = +r.next || after;
-            if (r.done) break;
-            await sleep(0);   /* نسيب المتصفح يتنفس بين الدفعات — مفيش تجميد */
+        var after = 0, tries = 0;
+        var have = new Set((S[coll] || []).map(function (x) { return +x.id; }));
+        if (!S._del || typeof S._del !== 'object') S._del = {};
+        var b = BASE.get(coll); if (!b) { b = new Map(); BASE.set(coll, b); }
+        var sb = SBASE.get(coll); if (!sb) { sb = new Map(); SBASE.set(coll, sb); }
+        for (;;) {
+          if (gen !== GEN || !TOKEN) return false;
+          var r;
+          try {
+            r = await req('/api/boot-chunk?coll=' + encodeURIComponent(coll) + '&after=' + after + '&limit=1000', { timeout: 60000 });
+            tries = 0;
+          } catch (e) {
+            if (++tries > 5) throw e;
+            await sleep(1500 * tries); continue;
           }
-          DEFERRED.delete(coll); SEEN[coll] = 1;
-          /* 0.36.229: مفيش رندر كامل بعد كل مجموعة — ده كان بيجمّد الصفحة أثناء التحميل.
-             شريط التقدم بس، ورندر واحد في الآخر. */
+          if (gen !== GEN || !TOKEN) return false;
+          (r.rows || []).forEach(function (row) {
+            var id = +row.id, j = JSON.stringify(row);
+            if (!b.has(id)) b.set(id, j);
+            if (!sb.has(id)) sb.set(id, j);
+            if (have.has(id)) return;
+            have.add(id);
+            if (row.deleted) { (S._del[coll] = S._del[coll] || []).push(row); }
+            else S[coll].push(row);
+          });
+          doneRows += (r.rows || []).length;
+          LOADPCT = Math.min(99, Math.floor(doneRows * 100 / total));
+          setBar('work', 'بيحمّل ' + (COLL_AR[coll] || coll) + '… ' + LOADPCT + '%');
+          prog(LOADPCT, 'بيحمّل ' + (COLL_AR[coll] || coll));
+          after = +r.next || after;
+          if (r.done) break;
           await sleep(0);
         }
-        if (gen !== GEN) return;
-        LOADING = false; LOADPCT = 100; prog(100,'اكتمل التحميل ✅');
-        okBar(); safeRender(); cacheSave();
-        pull(true);   /* دلتا من مؤشر الإقلاع: أي تغيير حصل أثناء التحميل يوصل */
+        DEFERRED.delete(coll); SEEN[coll] = 1; delete LAZY_COUNTS[coll];
+        LOADING = Object.keys(ENSURE_P).length > 1; LOADPCT = 100; LOADCOLL = '';
+        prog(100, 'اكتمل تحميل ' + (COLL_AR[coll] || coll) + ' ✅');
+        okBar(); cacheSave();
+        return true;
       } catch (e) {
-        if (gen !== GEN) return;
-        LOADING = false;
-        setBar('bad', 'تحميل باقي البيانات وقف — الشاشات الأساسية شغالة، اعمل تحديث للصفحة عشان يكمل');
-      }
+        LOADING = false; LOADCOLL = '';
+        setBar('bad', 'تحميل ' + (COLL_AR[coll] || coll) + ' وقف — حاول تاني من نفس الصفحة');
+        return false;
+      } finally { delete ENSURE_P[coll]; if (!Object.keys(ENSURE_P).length) { LOADING = false; LOADP = null; } }
     })();
-    return LOADP;
+    LOADP = ENSURE_P[coll];
+    return ENSURE_P[coll];
   }
-
+  function startDeferredLoad(deferred, gen) {
+    /* 0.36.232: ما عادش تحميل تلقائي لكل الثقيل — تسجيل الكسول بس */
+    (deferred || []).forEach(function (d) { LAZY_COUNTS[d.coll] = +d.count || 0; });
+    return Promise.resolve(true);
+  }
   /* مسح حالة الجلسة من الذاكرة: بيانات وأساسات وصلاحيات ومؤشر — المستخدم الجاي يبدأ من السيرفر نضيف */
   function resetSessionState() {
-    S = null; BASE = new Map(); SBASE = new Map(); SEEN = {}; VER = 0; DEFERRED = new Set(); LOADING = false; LOADP = null; LOADPCT = 0;
+    S = null; BASE = new Map(); SBASE = new Map(); SEEN = {}; VER = 0; DEFERRED = new Set(); LAZY_COUNTS = {}; ENSURE_P = {}; LOADING = false; LOADP = null; LOADPCT = 0; LOADCOLL = '';
     SEQ = null; EPOCH = null; SIG = null; WRITABLE = undefined; frozen = null;
     MB = { cfg: 'null', govs: 'null', ids: 'null' };
     pullFailN = 0; pollFailN = 0; nextPollAt = 0; nextPullAt = 0;
@@ -1221,6 +1229,33 @@
     },
 
     loading: function () { return LOADING; },
+    lazy: function () { return [...DEFERRED]; },
+    lazyCounts: function () { return Object.assign({}, LAZY_COUNTS); },
+    loaded: function (c) { return !DEFERRED.has(c); },
+    ensure: async function (colls) {
+      var need = (colls || []).filter(function (c) { return DEFERRED.has(c); });
+      if (!need.length || !S) return true;
+      var gen = GEN, okAll = true;
+      for (var i = 0; i < need.length; i++) { if (!await loadColl(need[i], gen)) okAll = false; }
+      if (okAll) pull(true);
+      return okAll;
+    },
+    list: async function (coll, o) {
+      o = o || {};
+      var qs = '?coll=' + encodeURIComponent(coll) + '&page=' + (+o.page || 1) + '&size=' + (+o.size || 30)
+        + (o.q ? '&q=' + encodeURIComponent(o.q) : '') + (o.from ? '&from=' + o.from : '')
+        + (o.to ? '&to=' + o.to : '') + (o.status ? '&status=' + encodeURIComponent(o.status) : '')
+        + (o.patient != null ? '&patient=' + (+o.patient) : '');
+      return await req('/api/list' + qs, { timeout: 30000 });
+    },
+    kpis: async function () {
+      try {
+        var d = new Date(), ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        var r = await req('/api/home-kpis?date=' + ds, { timeout: 30000 });
+        window.__NH_KPIS = (r && r.kpis) || null;
+        return window.__NH_KPIS;
+      } catch (e) { return null; }
+    },
     loadState: async function () {
       var myGen = ++GEN;   /* تحميل كامل جديد بيبطل أي سحب لسه طاير من قبل */
       setBar('work', 'بيفتح البرنامج…'); prog(2,'الاتصال بالسيرفر');
@@ -1241,20 +1276,25 @@
             S=_S;USERS=_meta.users||{ver:1,users:[]};VER=+_meta.ver||0;
             WRITABLE=_meta.writable;SEQ=_meta.seq;EPOCH=_meta.epoch;SIG=_meta.sig;
             BASE=new Map();SBASE=new Map();SEEN={};
-            /* أساسات على دفعات بتنازل — مفيش مهمة طويلة تجمّد الصفحة */
-            for(var _j=0;_j<colls().length;_j++){var _cc=colls()[_j];SEEN[_cc]=1;
+            /* كاش جزئي (كسول) لازم يرجع جزئي — مجموعة ما اتحملتش ما تبقاش SEEN */
+            var _lazyArr=Array.isArray(_meta.lazy)?_meta.lazy:null;
+            var _seenArr=Array.isArray(_meta.seen)?_meta.seen:null;
+            for(var _j=0;_j<colls().length;_j++){var _cc=colls()[_j];
+              if(!_seenArr||_seenArr.indexOf(_cc)>=0)SEEN[_cc]=1;
               var _m=new Map(),_sb=new Map();
               (S[_cc]||[]).forEach(function(r){var j=JSON.stringify(r);_m.set(+r.id,j);_sb.set(+r.id,j)});
               BASE.set(_cc,_m);SBASE.set(_cc,_sb);await sleep(0)}
             MB={cfg:JSON.stringify(S.cfg||null),govs:JSON.stringify(S.govs||null),ids:JSON.stringify(S._id||null)};
-            DEFERRED=new Set();LOADING=false;
+            DEFERRED=new Set(_lazyArr||[]);LAZY_COUNTS=_meta.counts||{};LOADING=false;
             prog(95,'بيحدّث التغييرات من السيرفر');
-            pull(true).then(function(){prog(100,'اكتمل ✅');cacheSave()}).catch(function(){prog(100,'اكتمل ✅')});
+            NH.kpis().then(function(){safeRender()});
+            pull(true).then(function(){prog(100,'جاهز ✅');cacheSave()}).catch(function(){prog(100,'جاهز ✅')});
             return {ok:true,cached:true,version:VER};
           }
         }
       }catch(e){}
-      var r = await req('/api/bootstrap', { timeout: 180000 });
+      var _bd = new Date(), _bds = _bd.getFullYear() + '-' + String(_bd.getMonth() + 1).padStart(2, '0') + '-' + String(_bd.getDate()).padStart(2, '0');
+      var r = await req('/api/bootstrap?date=' + _bds, { timeout: 180000 });
       VER = +r.version || 0;
       setCursor(r);
       if (r.lan && r.lan.length) LAN = r.lan;
@@ -1272,7 +1312,25 @@
       var deferred = Array.isArray(r.deferred) ? r.deferred : [];
       DEFERRED = new Set(deferred.map(function (d) { return d.coll; }));
       deferred.forEach(function (d) { if (!Array.isArray(S[d.coll])) S[d.coll] = []; delete SEEN[d.coll]; });
-      if (deferred.length) startDeferredLoad(deferred, myGen);
+      startDeferredLoad(deferred, myGen);   /* تسجيل الكسول بس — مفيش تحميل تاريخ عند الدخول */
+      /* شريحة اليوم: شغل النهاردة بس (مواعيد/فواتير/مرضاهم) عشان الرئيسية والاستقبال */
+      if (r.today && typeof r.today === 'object') {
+        Object.keys(r.today).forEach(function (c) {
+          if (!Array.isArray(S[c])) S[c] = [];
+          var have = new Set(S[c].map(function (x) { return +x.id; }));
+          var b = BASE.get(c); if (!b) { b = new Map(); BASE.set(c, b); }
+          var sb = SBASE.get(c); if (!sb) { sb = new Map(); SBASE.set(c, sb); }
+          (r.today[c] || []).forEach(function (row) {
+            var j = JSON.stringify(row);
+            if (!b.has(+row.id)) b.set(+row.id, j);
+            if (!sb.has(+row.id)) sb.set(+row.id, j);
+            if (!have.has(+row.id) && !row.deleted) { S[c].push(row); have.add(+row.id); }
+          });
+        });
+      }
+      prog(100, 'جاهز ✅ — التاريخ بيتحمّل عند فتح صفحته');
+      NH.kpis().then(function () { safeRender(); });
+      setTimeout(function () { cacheSave(); }, 500);
       if (!localStorage.getItem(DEVK)) {
         try { var d = await req('/api/device', { method: 'POST' }); localStorage.setItem(DEVK, String(d.slot)); } catch (e) {}
       }
@@ -1345,9 +1403,11 @@
         VER = o.VER || 0; SEQ = o.SEQ == null ? null : o.SEQ;
         EPOCH = o.EPOCH == null ? null : o.EPOCH; SIG = o.SIG == null ? null : o.SIG;
         WRITABLE = o.WRITABLE;
+        if (o.DEFERRED) DEFERRED = new Set(o.DEFERRED);
+        if (o.LAZY_COUNTS) LAZY_COUNTS = o.LAZY_COUNTS;
       },
       getCtx: function () {
-        return { S: S, BASE: BASE, SBASE: SBASE, MB: MB, SEEN: SEEN, VER: VER, SEQ: SEQ, EPOCH: EPOCH, SIG: SIG, WRITABLE: WRITABLE };
+        return { S: S, BASE: BASE, SBASE: SBASE, MB: MB, SEEN: SEEN, VER: VER, SEQ: SEQ, EPOCH: EPOCH, SIG: SIG, WRITABLE: WRITABLE, DEFERRED: [...DEFERRED], LAZY_COUNTS: LAZY_COUNTS };
       }
     };
   }

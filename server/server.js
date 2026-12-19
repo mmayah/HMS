@@ -1940,6 +1940,170 @@ function filteredStateJson(u, scope) {
   while (_stateCache.map.size > 4) _stateCache.map.delete(_stateCache.map.keys().next().value);
   return hit;
 }
+/* ===== 0.36.232 stability: server-side paginated lists + home aggregates.
+   Heavy history no longer ships to the browser at login. Screens keep working
+   through lazy per-collection load; search/list/KPIs come from here. ===== */
+const LIST_COLLS = ['patients', 'invoices', 'appts', 'orders', 'rxs', 'admissions', 'er', 'surgeries', 'pays', 'moves', 'expenses', 'claims', 'charges', 'att', 'audit'];
+const LIST_SEARCH = {
+  patients: ['name', 'phone', 'no', 'nid'], invoices: ['no', 'patientName'], appts: ['no'],
+  orders: ['no'], rxs: ['no'], admissions: ['no'], er: ['no'], surgeries: ['no'],
+  pays: ['no'], moves: ['itemName'], expenses: ['desc', 'no'], claims: ['no'], charges: ['name'], att: [], audit: ['detail', 'u']
+};
+const normQ = s => String(s == null ? '' : s).toLowerCase()
+  .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/[ً-ٰٟ]/g, '').replace(/\s+/g, ' ').trim();
+const r2s = n => Math.round((+n || 0) * 100) / 100;
+function listQuery(u, url) {
+  const coll = String(url.searchParams.get('coll') || '');
+  if (!LIST_COLLS.includes(coll)) return { code: 400, body: { ok: false, error: 'unknown collection' } };
+  if (!canColl(u, coll)) return { code: 403, body: { ok: false, error: 'not permitted' } };
+  const mods = effMods({ cfg: metaGet('cfg') }); const off = offColls(mods);
+  if (off.has(coll)) return { code: 200, body: { ok: true, coll, total: 0, page: 1, size: 0, rows: [] } };
+  const page = Math.max(1, Math.floor(+url.searchParams.get('page') || 1));
+  const size = Math.max(1, Math.min(200, Math.floor(+url.searchParams.get('size') || 30)));
+  const q = normQ(url.searchParams.get('q') || '');
+  const from = String(url.searchParams.get('from') || ''), to = String(url.searchParams.get('to') || '');
+  const status = String(url.searchParams.get('status') || '');
+  const patient = url.searchParams.get('patient');
+  const where = ['coll=?'], args = [coll];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push("substr(COALESCE(json_extract(json,'$.date'),''),1,10)>=?"); args.push(from); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) { where.push("substr(COALESCE(json_extract(json,'$.date'),''),1,10)<=?"); args.push(to); }
+  if (status) { where.push("COALESCE(json_extract(json,'$.status'),'')=?"); args.push(status); }
+  if (patient != null && patient !== '' && Number.isFinite(+patient)) { where.push("CAST(json_extract(json,'$.patient') AS INTEGER)=?"); args.push(+patient); }
+  const W = where.join(' AND ');
+  let ids, total;
+  if (q) {
+    const fields = LIST_SEARCH[coll] || [];
+    const sel = fields.map((f, i) => "json_extract(json,'$." + f + "') f" + i).join(',');
+    const cand = st('SELECT id' + (sel ? ',' + sel : '') + ",substr(COALESCE(json_extract(json,'$.date'),''),1,10) d FROM rec WHERE " + W).all(...args);
+    const hit = cand.filter(r => String(r.id) === q || fields.some((f, i) => normQ(r['f' + i]).includes(q)));
+    hit.sort((a, b) => String(b.d).localeCompare(String(a.d)) || (+b.id - +a.id));
+    total = hit.length;
+    ids = hit.slice((page - 1) * size, page * size).map(r => +r.id);
+  } else {
+    total = st('SELECT COUNT(*) n FROM rec WHERE ' + W).get(...args).n;
+    ids = st("SELECT id FROM rec WHERE " + W + " ORDER BY substr(COALESCE(json_extract(json,'$.date'),''),1,10) DESC, id DESC LIMIT ? OFFSET ?")
+      .all(...args, size, (page - 1) * size).map(r => +r.id);
+  }
+  const rows = [];
+  if (ids.length) {
+    const byId = new Map(st('SELECT id,json FROM rec WHERE coll=? AND id IN (' + ids.map(() => '?').join(',') + ')').all(coll, ...ids)
+      .map(r => [+r.id, r.json]));
+    for (const id of ids) {
+      let row; try { row = JSON.parse(byId.get(id)); } catch (_) { continue; }
+      row = filterRow(u, coll, row, off);
+      if (row !== null) rows.push(row);
+    }
+  }
+  return { code: 200, body: { ok: true, coll, total, page, size, pages: Math.max(1, Math.ceil(total / size)), rows } };
+}
+const _kpiCache = { key: '', val: null };
+function homeKpis(u, date) {
+  const key = getVer() + '|' + date + '|' + (userPages(u) === null ? 'ALL' : userPages(u).join(','));
+  if (_kpiCache.key === key && _kpiCache.val) return _kpiCache.val;
+  const cnt = (coll, cond, ...a) => canColl(u, coll)
+    ? st('SELECT COUNT(*) n FROM rec WHERE coll=?' + (cond ? ' AND ' + cond : '')).get(coll, ...a).n : 0;
+  const D = "substr(COALESCE(json_extract(json,'$.date'),''),1,10)=?";
+  const k = { date };
+  k.patients = cnt('patients');
+  k.apptsToday = cnt('appts', D, date);
+  k.waiting = cnt('appts', D + " AND json_extract(json,'$.status')='waiting'", date);
+  k.erOpen = cnt('er', "COALESCE(json_extract(json,'$.status'),'') NOT IN ('done','left','closed','admitted','to_clinic')");
+  k.admissionsActive = cnt('admissions', "(COALESCE(json_extract(json,'$.status'),'') IN ('active','admitted','in') OR (json_extract(json,'$.dateOut') IS NULL AND COALESCE(json_extract(json,'$.status'),'') NOT IN ('out','discharged','canceled','cancelled')))");
+  k.ordersOpen = cnt('orders', "COALESCE(json_extract(json,'$.status'),'requested') IN ('requested','pending','collected')");
+  k.rxNew = cnt('rxs', "json_extract(json,'$.status')='new'");
+  /* money aggregates: parse only the needed extracts, cached per data version */
+  let invTodayCount = 0, invTodayTotal = 0, dues = 0, compDue = 0, unbilled = 0;
+  if (canColl(u, 'invoices')) {
+    const payByInv = new Map();
+    for (const r of st("SELECT CAST(json_extract(json,'$.invoice') AS INTEGER) inv, SUM(CAST(json_extract(json,'$.amt') AS REAL)) s FROM rec WHERE coll='pays' GROUP BY inv").all())
+      payByInv.set(+r.inv, +r.s || 0);
+    const rows = st("SELECT id, substr(COALESCE(json_extract(json,'$.date'),''),1,10) d, json_extract(json,'$.items') items," +
+      "CAST(json_extract(json,'$.disc') AS REAL) disc, CAST(json_extract(json,'$.ctDisc') AS REAL) ctDisc, json_extract(json,'$.ctOff') ctOff," +
+      "CAST(json_extract(json,'$.vat') AS REAL) vat, CAST(json_extract(json,'$.compShare') AS REAL) comp, CAST(json_extract(json,'$.paid') AS REAL) paid," +
+      "CAST(json_extract(json,'$.retCompCut') AS REAL) rcc, CAST(json_extract(json,'$.retUse') AS REAL) retUse, CAST(json_extract(json,'$.ppUse') AS REAL) ppUse," +
+      "CAST(json_extract(json,'$.posRet') AS REAL) posRet FROM rec WHERE coll='invoices'" +
+      " AND COALESCE(json_extract(json,'$.canceled'),0)=0 AND COALESCE(json_extract(json,'$.deleted'),0)=0").all();
+    for (const v of rows) {
+      let sub = 0; try { for (const i of JSON.parse(v.items || '[]')) sub += (+i.price || 0) * (+i.qty || 0); } catch (_) {}
+      const total = Math.max(0, r2s(r2s(sub) - (+v.disc || 0) - (v.ctOff ? 0 : (+v.ctDisc || 0)) + (+v.vat || 0)));
+      const due = total - Math.max(0, +v.comp || 0) - (+v.rcc || 0) - ((+v.paid || 0) + (payByInv.get(+v.id) || 0)) - (+v.retUse || 0) - (+v.ppUse || 0) - (+v.posRet || 0);
+      if (due > 0) dues += due;
+      compDue += Math.max(0, +v.comp || 0);
+      if (v.d === date) { invTodayCount++; invTodayTotal += total; }
+    }
+    const compPaid = st("SELECT COALESCE(SUM(CAST(json_extract(json,'$.amt') AS REAL)),0) s FROM rec WHERE coll='compPays'").get().s;
+    compDue = Math.max(0, compDue - (+compPaid || 0));
+  }
+  if (canColl(u, 'charges')) {
+    unbilled = st("SELECT COALESCE(SUM(COALESCE(CAST(json_extract(json,'$.net') AS REAL), CAST(json_extract(json,'$.price') AS REAL)*COALESCE(CAST(json_extract(json,'$.qty') AS REAL),1))),0) s" +
+      " FROM rec WHERE coll='charges' AND json_extract(json,'$.invId') IS NULL AND COALESCE(json_extract(json,'$.canceled'),0)=0").get().s;
+  }
+  const sumDay = (coll, extra) => canColl(u, coll) ? (+st("SELECT COALESCE(SUM(CAST(json_extract(json,'$.amt') AS REAL)),0) s FROM rec WHERE coll=? AND " + D + (extra || '')).get(coll, date).s || 0) : 0;
+  k.invTodayCount = invTodayCount; k.invTodayTotal = r2s(invTodayTotal);
+  k.dues = r2s(dues); k.compDue = r2s(compDue); k.unbilled = r2s(unbilled);
+  k.paysDrawerToday = r2s(sumDay('pays', " AND COALESCE(json_extract(json,'$.method'),'cash')<>'bank'"));
+  k.paysBankToday = r2s(sumDay('pays', " AND json_extract(json,'$.method')='bank'"));
+  k.refundsDrawerToday = r2s(sumDay('refunds', " AND COALESCE(json_extract(json,'$.method'),'cash')<>'bank'"));
+  k.refundsBankToday = r2s(sumDay('refunds', " AND json_extract(json,'$.method')='bank'"));
+  k.expCashToday = 0; k.expCreditToday = 0;
+  if (canColl(u, 'expenses')) {
+    for (const e of st("SELECT json_extract(json,'$.src') src, json_extract(json,'$.method') method, json_extract(json,'$.payWay') payWay," +
+      "CAST(json_extract(json,'$.amt') AS REAL) amt, json_extract(json,'$.approved') approved FROM rec WHERE coll='expenses' AND " + D).all(date)) {
+      if (e.approved === 0 || e.approved === false) continue;
+      const src = String(e.src || '');
+      if (src && src !== 'supplierPay' && src !== 'payroll') { k.expCreditToday += +e.amt || 0; continue; }
+      const m = String(e.method || e.payWay || 'cash');
+      if (m !== 'bank' && m !== 'transfer' && m !== 'cheque') k.expCashToday += +e.amt || 0;
+    }
+    k.expCashToday = r2s(k.expCashToday); k.expCreditToday = r2s(k.expCreditToday);
+  }
+  k.counts = {};
+  for (const c of BOOT_HEAVY) if (canColl(u, c)) k.counts[c] = st('SELECT COUNT(*) n FROM rec WHERE coll=?').get(c).n;
+  _kpiCache.key = key; _kpiCache.val = k;
+  return k;
+}
+/* Today's working slice for bootstrap: home/reception interactive without history. */
+function todaySlice(u, date) {
+  const mods = effMods({ cfg: metaGet('cfg') }); const off = offColls(mods);
+  const D = "substr(COALESCE(json_extract(json,'$.date'),''),1,10)=?";
+  const grab = (coll, cond, cap, ...a) => {
+    if (!canColl(u, coll) || off.has(coll)) return [];
+    const out = [];
+    for (const r of st('SELECT json FROM rec WHERE coll=? AND ' + cond + ' ORDER BY id LIMIT ?').all(coll, ...a, cap || 2000)) {
+      let row; try { row = JSON.parse(r.json); } catch (_) { continue; }
+      row = filterRow(u, coll, row, off);
+      if (row !== null) out.push(row);
+    }
+    return out;
+  };
+  const sl = {};
+  sl.appts = grab('appts', D, 2000, date);
+  sl.invoices = grab('invoices', D, 2000, date);
+  sl.pays = grab('pays', D, 2000, date);
+  sl.expenses = grab('expenses', D, 1000, date);
+  sl.orders = grab('orders', "(" + D + " OR COALESCE(json_extract(json,'$.status'),'requested') IN ('requested','pending','collected'))", 2000, date);
+  sl.rxs = grab('rxs', "json_extract(json,'$.status')='new'", 1000);
+  sl.er = grab('er', "COALESCE(json_extract(json,'$.status'),'') NOT IN ('done','left','closed','admitted','to_clinic')", 1000);
+  sl.admissions = grab('admissions', "(json_extract(json,'$.dateOut') IS NULL AND COALESCE(json_extract(json,'$.status'),'') NOT IN ('out','discharged','canceled','cancelled'))", 1000);
+  sl.surgeries = grab('surgeries', D, 500, date);
+  const pids = new Set();
+  for (const c of ['appts', 'invoices', 'orders', 'rxs', 'er', 'admissions', 'surgeries'])
+    for (const r of sl[c]) if (r && r.patient != null) pids.add(+r.patient);
+  sl.patients = [];
+  if (pids.size && canColl(u, 'patients') && !off.has('patients')) {
+    const ids = [...pids].slice(0, 3000);
+    for (const r of st('SELECT json FROM rec WHERE coll=? AND id IN (' + ids.map(() => '?').join(',') + ')').all('patients', ...ids)) {
+      let row; try { row = JSON.parse(r.json); } catch (_) { continue; }
+      row = filterRow(u, 'patients', row, off);
+      if (row !== null) sl.patients.push(row);
+    }
+  }
+  for (const c of Object.keys(sl)) if (!sl[c].length) delete sl[c];
+  return sl;
+}
+
 function sendState(req, res, a) {
   const hit = filteredStateJson(a.u);
   const ver = getVer();
@@ -2441,7 +2605,9 @@ async function handleApi(req, res, url) {
     const _writable = isAdmin(a.u) ? 'null'
       : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c) && c !== 'audit'));
     const _usersJson = JSON.stringify(visUsers(a.u));
-    const _bootKey = getVer() + '|' + chgSeq() + '|' + chgEpoch() + '|' + crypto.createHash('sha256').update(_usersJson).digest('hex').slice(0, 12) +
+    const _bdate = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get('date') || ''))
+      ? String(url.searchParams.get('date')) : nowISO().slice(0, 10);
+    const _bootKey = getVer() + '|' + chgSeq() + '|' + chgEpoch() + '|' + _bdate + '|' + crypto.createHash('sha256').update(_usersJson).digest('hex').slice(0, 12) +
       '|' + (metaGet('backupAt') || '');
     if (!_hit.bootGz || _hit.bootKey !== _bootKey) {
       let _deferred = [];
@@ -2452,7 +2618,8 @@ async function handleApi(req, res, url) {
         _deferred = BOOT_HEAVY.filter(c => !_off.has(c) && canColl(a.u, c) && _counts[c] > 0).map(c => ({ coll: c, count: _counts[c] }));
       }
       const _body = '{"ok":true,"delta":false,"ver":' + JSON.stringify(APP_VER) + ',"version":' + getVer() + ',"seq":' + chgSeq() + ',"epoch":' + JSON.stringify(chgEpoch()) + ',"sig":' + JSON.stringify(deltaSig(a.u)) +
-        ',"state":' + _hit.json + ',"deferred":' + JSON.stringify(_deferred) + ',"users":' + _usersJson +
+        ',"state":' + _hit.json + ',"deferred":' + JSON.stringify(_deferred) +
+        ',"today":' + JSON.stringify(todaySlice(a.u, _bdate)) + ',"users":' + _usersJson +
         ',"backupAt":' + JSON.stringify(metaGet('backupAt') || null) +
         ',"lan":' + JSON.stringify(lanAddresses()) +
         ',"port":' + ((server.address() || {}).port || PORT0) +
@@ -2482,6 +2649,15 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ok: true, coll: coll, rows: rows, next: raw.length ? +raw[raw.length - 1].id : after, done: raw.length < limit }, req);
   }
 
+  if (p === '/api/list' && m === 'GET') {
+    const r = listQuery(a.u, url);
+    return send(res, r.code, r.body, req);
+  }
+  if (p === '/api/home-kpis' && m === 'GET') {
+    const d = String(url.searchParams.get('date') || '');
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : nowISO().slice(0, 10);
+    return send(res, 200, { ok: true, kpis: homeKpis(a.u, date) }, req);
+  }
   if (p === '/api/version') return send(res, 200, { ok: true, version: getVer(), seq: chgSeq(), epoch: chgEpoch(), time: nowISO() });
 
   /* حضور الشات: جلسات نشطة آخر ١٥٠ ثانية، مستخدم واحد مرة واحدة بهوية شاته */
