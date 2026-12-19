@@ -10,7 +10,7 @@ fs.mkdirSync(DATA, { recursive: true });
 const { makeService } = require('./service.js');
 try {
   const st = makeService({ ROOT, DATA, log: m => console.log(m) }).install(0);
-  console.log('Autostart enabled: server starts with Windows, in the background.');
+  console.log('Autostart enabled (' + (st.mode === 'logon' ? 'at user logon' : 'at Windows boot, before logon') + '): server runs hidden in the background.');
   process.exit(st && st.installed ? 0 : 1);
 } catch (e) {
   console.error('Could not enable autostart: ' + (e && e.message));

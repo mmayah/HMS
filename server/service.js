@@ -34,12 +34,14 @@ function makeService(ctx) {
     let exeOk;
     if (/wscript|cscript/i.test(command)) exeOk = !!argPath && exists(argPath);
     else exeOk = !!command && (command === 'node.exe' || /^[a-zA-Z]+\.exe$/i.test(command) || exists(command));
-    const installed = exeOk && bootTrigger;
+    const directExe = !!command && !/wscript|cscript/i.test(command);
+    const mode = bootTrigger ? 'boot' : (logonTrigger && directExe ? 'logon' : '');
+    const installed = exeOk && !!mode;
     const reason = installed ? '' : (!command ? 'المهمة فاضية'
       : (!exeOk ? ('المهمة بتشير لملف مش موجود: ' + command)
       : (logonTrigger ? 'المهمة القديمة بتشتغل عند تسجيل الدخول بس، مش مع إقلاع الجهاز — فعّل التشغيل التلقائي من جديد (هيطلب صلاحية مسؤول) عشان السيرفر يقوم بعد الريستارت من غير ما حد يدخل'
       : 'المهمة مفيهاش تشغيل مع إقلاع الجهاز — فعّل التشغيل التلقائي من جديد')));
-    return { installed, bootTrigger, logonTrigger, command, args: arguments_, reason };
+    return { installed, bootTrigger, logonTrigger, mode, command, args: arguments_, reason: installed ? '' : reason };
   }
 
   function status() {
@@ -63,7 +65,7 @@ function makeService(ctx) {
     } catch (_) { }
     const a = assessTaskXml(xml);
     return {
-      supported: true, installed: a.installed, bootTrigger: a.bootTrigger, logonTrigger: a.logonTrigger,
+      supported: true, installed: a.installed, bootTrigger: a.bootTrigger, logonTrigger: a.logonTrigger, mode: a.mode,
       state: st, next: nx, command: a.command, args: a.args, reason: a.reason
     };
   }
@@ -75,20 +77,20 @@ function makeService(ctx) {
   }
 
   /* إنشاء المهمة بصلاحية مسؤول: سكربت صغير يتشغّل مرفوع (UAC)، وبعدين نتأكد فعليًا */
-  function elevatedCreate() {
+  function elevatedCreate(xmlPath) {
+    xmlPath = xmlPath || xmlFile;
     const ps1 = path.join(DATA, 'svc-install.ps1');
     const done = path.join(DATA, 'svc-install.done');
     try { fs.rmSync(done, { force: true }); } catch (_) { }
     const q = v => "'" + String(v).replace(/'/g, "''") + "'";
+    const logFile = path.join(DATA, 'autostart.log');
     const script = [
-      "$ErrorActionPreference='Stop'",
-      'try {',
-      '  schtasks /Create /TN ' + TASK + ' /XML ' + q(xmlFile) + ' /F | Out-Null',
-      '  if ($LASTEXITCODE -ne 0) { throw ("schtasks exit " + $LASTEXITCODE) }',
-      "  'OK' | Set-Content -LiteralPath " + q(done) + " -Encoding ASCII",
-      '} catch {',
-      "  ('ERR ' + $_.Exception.Message) | Set-Content -LiteralPath " + q(done) + ' -Encoding UTF8',
-      '}'
+      "$ErrorActionPreference='Continue'",
+      '$out = & schtasks.exe /Create /TN ' + TASK + ' /XML ' + q(xmlPath) + ' /F 2>&1 | Out-String',
+      '$code = $LASTEXITCODE',
+      "('[' + (Get-Date -Format o) + '] schtasks exit ' + $code + [Environment]::NewLine + $out) | Add-Content -LiteralPath " + q(logFile) + ' -Encoding UTF8',
+      'if ($code -eq 0) { ' + "'OK' | Set-Content -LiteralPath " + q(done) + " -Encoding ASCII }",
+      "else { ('ERR schtasks exit ' + $code + ': ' + ($out -replace '\s+',' ').Trim()) | Set-Content -LiteralPath " + q(done) + ' -Encoding UTF8 }'
     ].join('\r\n');
     fs.writeFileSync(ps1, '\ufeff' + script, 'utf8');
     const psCmd = "Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File'," + "'" + ps1.replace(/'/g, "''") + "'" + ')';
@@ -112,7 +114,10 @@ function makeService(ctx) {
     try {
       const exe = process.pkg ? process.execPath
         : (fs.existsSync(path.join(ROOT, 'node.exe')) ? path.join(ROOT, 'node.exe') : process.execPath);
-      let args = process.pkg ? '--no-open --service' : '"server.js" --no-open --service';
+      let args = process.pkg ? '--no-open --service' : ('"' + path.join(ROOT, 'server.js') + '" --no-open --service');
+      const xml = winTask.buildXml({ exe: exe, args: args, workDir: ROOT });
+      const errs = winTask.validateXml(xml);
+      if (errs.length) throw new Error('ملف المهمة غير صالح: ' + errs.join('; '));
       winTask.writeTaskXml(xmlFile, { exe: exe, args: args, workDir: ROOT });
       try { fs.writeFileSync(path.join(DATA, 'service-port.json'),
         JSON.stringify({ port: portN || null, exe: exe, args: args, at: new Date().toISOString() }, null, 2), 'utf8'); } catch (_) {}
@@ -122,11 +127,30 @@ function makeService(ctx) {
     catch (e) { first = String((e && (e.stderr || e.message)) || '').slice(0, 300); log('service create (direct) failed:', first); }
     let st = status();
     if (st.installed !== true) {
-      log('service: trying elevated create');
-      const res = elevatedCreate();
-      log('service elevated create ->', res.slice(0, 200));
-      if (/^ERR/.test(res)) throw new Error('مش قادر يفعّل التشغيل التلقائي: ' + res.replace(/^ERR\s*/, '').slice(0, 200));
+      log('service: trying elevated create (SYSTEM/boot)');
+      const res = elevatedCreate(xmlFile);
+      log('service elevated create ->', res.slice(0, 300));
       st = status();
+      if (st.installed !== true) {
+        /* Fallback: current-user logon task (no SYSTEM). Server still starts
+           hidden after logon; report mode honestly instead of failing. */
+        log('service: SYSTEM task failed (' + res.slice(0, 160) + '), trying user logon fallback');
+        try {
+          const exe2 = process.pkg ? process.execPath
+            : (fs.existsSync(path.join(ROOT, 'node.exe')) ? path.join(ROOT, 'node.exe') : process.execPath);
+          const args2 = process.pkg ? '--no-open --service' : ('"' + path.join(ROOT, 'server.js') + '" --no-open --service');
+          const userXml = path.join(DATA, 'service-task-user.xml');
+          const xml2 = winTask.buildXml({ exe: exe2, args: args2, workDir: ROOT, mode: 'user' });
+          const errs2 = winTask.validateXml(xml2);
+          if (!errs2.length) {
+            winTask.writeTaskXml(userXml, { exe: exe2, args: args2, workDir: ROOT, mode: 'user' });
+            try { sch(['/Create', '/TN', TASK, '/XML', userXml, '/F']); } catch (e) { log('service user create direct:', String((e && (e.stderr || e.message)) || '').slice(0, 200)); }
+            st = status();
+            if (st.installed !== true) { const r2 = elevatedCreate(userXml); log('service user elevated ->', r2.slice(0, 300)); st = status(); }
+          }
+        } catch (e) { log('service fallback error:', String((e && e.message) || e).slice(0, 200)); }
+      }
+      if (st.installed !== true) throw new Error('مش قادر يفعّل التشغيل التلقائي: ' + res.replace(/^ERR\s*/, '').slice(0, 300) + ' (التفاصيل في data\\autostart.log)');
     }
     if (st.installed !== true) throw new Error('المهمة اتعملت بس التحقق فشل: ' + (st.reason || 'مش معروف'));
     log('service installed + verified: direct exe task, cmd=', st.command || '');
