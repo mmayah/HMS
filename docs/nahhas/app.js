@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1';
-const APP_VER='0.36.218';
+const APP_VER='0.36.219';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -101,7 +101,7 @@ const ARR=['patients','appts','invoices','pays','items','moves','expenses','clos
 /* 0.7.5: updated_at + حذف منطقي. الصفوف المحذوفة بتتشال من الذاكرة وبتتحفظ في s._del
    لأجل تتزامن مع السيرفر وترجع بالاستعادة، بدون ما تظهر في أي شاشة. */
 const SNAP={};
-function _rowJ(r){const o={};for(const k in r)if(k!=='updated_at')o[k]=r[k];return JSON.stringify(o)}
+function _rowJ(r){const o={};for(const k in r)if(!['updated_at','updatedAt','updatedBy','rev','_base','_wn'].includes(k))o[k]=r[k];return JSON.stringify(o)}
 function _splitDel(s){
  if(!s._del||typeof s._del!=='object')s._del={};
  const prev=s._del,nd={};
@@ -198,7 +198,8 @@ function _prepSave(s){
   if(!SNAP[t])SNAP[t]={};
   for(const r of (Array.isArray(s[t])?s[t]:[])){
    const j=_rowJ(r);
-   if(!r.updated_at||SNAP[t][r.id]!==j)r.updated_at=now;
+   /* 0.36.219: وقت الحفظ ما يتلوّنش لمجرد إنه ناقص أو السجل وصل في الخلفية — بس تعديل حقيقي */
+   if(SNAP[t][r.id]!==undefined&&SNAP[t][r.id]!==j)r.updated_at=now;
    SNAP[t][r.id]=_rowJ(r);
   }
  }
@@ -16662,8 +16663,9 @@ window.updApply=async()=>{
   +(_dl?'<div class=hint>اللي اتنزّل فعلًا: <b>'+esc(fmtSize(_dl))+'</b>'+(r.size&&+r.size!==_dl?' (المتوقع '+esc(fmtSize(r.size))+')':'')+'</div>':'')
   +'<div class=hint>نسخة البيانات الاحتياطية: <span dir=ltr>'+esc(r.backup||'')+'</span></div>';
  /* نستنى السيرفر يرجع بالنسخة الجديدة */
- for(let i=0;i<40;i++){
-  await new Promise(res=>setTimeout(res,3000));
+ try{sessionStorage.setItem('nh.updatedTo',String(r.to||''))}catch(e){}
+ for(let i=0;i<90;i++){
+  await new Promise(res=>setTimeout(res,1000));
   try{const h=await NH.hello();if(h&&String(h.ver)===String(r.to)){location.reload();return}}catch(e){}
  }
  toast('البرنامج بيقوم تاني — افتح الصفحة بعد شوية لو مفتحتش لوحدها');
@@ -16683,8 +16685,9 @@ window.updRollback=async()=>{
  try{r=await NH.updateRollback()}catch(e){r={ok:false,error:(e&&e.message)||''}}
  if(!r||r.ok===false){if(box)box.innerHTML='<div class=warnbox>الرجوع ماحصلش: '+esc(String((r&&r.error)||'خطأ'))+'</div>';return}
  if(box)box.innerHTML='<div class=okbox>✅ رجع للنسخة v'+esc(r.to||'')+'. البرنامج بيعيد التشغيل نفسه…</div>';
- for(let i2=0;i2<40;i2++){
-  await new Promise(res=>setTimeout(res,3000));
+ try{sessionStorage.setItem('nh.updatedTo',String(r.to||''))}catch(e){}
+ for(let i2=0;i2<90;i2++){
+  await new Promise(res=>setTimeout(res,1000));
   try{const h=await NH.hello();if(h&&String(h.ver)===String(r.to)){location.reload();return}}catch(e){}
  }
  toast('البرنامج بيرجع — افتح الصفحة بعد شوية لو مفتحتش لوحدها');
@@ -16846,8 +16849,9 @@ window.updFile=async inp=>{
  if(!r||r.ok===false){if(box)box.innerHTML='<div class=warnbox>التحديث ماحصلش: '+esc(String((r&&r.error)||'خطأ'))+'</div>';inp.value='';return}
  if(box)box.innerHTML='<div class=okbox>✅ الملف سليم (v'+esc(r.to||'')+'). البرنامج بيعيد التشغيل نفسه…</div>'
   +'<div class=hint>نسخة البيانات الاحتياطية: <span dir=ltr>'+esc(r.backup||'')+'</span></div>';
- for(let i=0;i<40;i++){
-  await new Promise(res=>setTimeout(res,3000));
+ try{sessionStorage.setItem('nh.updatedTo',String(r.to||''))}catch(e){}
+ for(let i=0;i<90;i++){
+  await new Promise(res=>setTimeout(res,1000));
   try{const h=await NH.hello();if(h&&String(h.ver)===String(r.to)){location.reload();return}}catch(e){}
  }
 };
@@ -20000,6 +20004,7 @@ window.printAttDirect=async()=>{
 
 /* الإقلاع في آخر الملف بعد تعريف كل الدوال والثوابت (بوابة الموديولات MODS كانت بتتقرأ قبل تعريفها) */
 applyUI();bootAuth();
+try{const _ut=sessionStorage.getItem('nh.updatedTo');if(_ut){sessionStorage.removeItem('nh.updatedTo');if(_ut===APP_VER)setTimeout(()=>toast('تم تحديث البرنامج إلى v'+APP_VER+' ✅'),600)}}catch(e){}
 
 /* ============================================================
    0.36.113: تلميع الجداول — يُطبّق على كل جدول في أي شاشة تلقائيًا

@@ -88,7 +88,8 @@ function writeResult(o) {
 }
 
 function startServer() {
-  const ch = spawn(process.execPath, ['server.js', '--port=' + PORT], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+  /* 0.36.219: --no-open إجباري — التبويب المفتوح أصلًا بيحدّث نفسه، ممنوع تبويب جديد */
+  const ch = spawn(process.execPath, ['server.js', '--port=' + PORT, '--no-open'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
   ch.unref();
   log('server started pid ' + ch.pid + ' port ' + PORT);
   return ch.pid;

@@ -3331,13 +3331,19 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
         return send(res, 409, { ok: false, error: msg, guard: 'closing', closing: { id: +hit.id, no: o.no || '', by: o.by || '', date: _d, scope: _sc }, version: getVer() });
       }
     }
+    const mergedOut = [];
+    const _skipKeys = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, _base: 1, _wn: 1, savedAt: 1, _savedAt: 1, lastSavedAt: 1 };
+    const _diff = (a, bb) => Object.keys(a || {}).filter(k => !_skipKeys[k] && JSON.stringify(a[k]) !== JSON.stringify(bb ? bb[k] : undefined));
+    const _sameSubstance = (a, bb) => !!a && !!bb && !_diff(a, bb).length && !_diff(bb, a).length;
+    /* 0.36.219: نفس السجل الجديد من تبويبين بمضمون واحد (فرق وقت حفظ بس) مش تعارض */
     for (const coll in ins) for (const id of ins[coll]) {
       const ex = st('SELECT json FROM rec WHERE coll=? AND id=?').get(coll, +id);
-      if (ex && ex.json !== incoming[coll + ':' + (+id)]) conflicts.push({ coll, id: +id, why: 'same-new-id' });
+      if (!ex) continue;
+      let _exR = null, _inR = null;
+      try { _exR = JSON.parse(ex.json); } catch (_) {}
+      try { _inR = JSON.parse(incoming[coll + ':' + (+id)] || 'null'); } catch (_) {}
+      if (!_sameSubstance(_inR, _exR)) conflicts.push({ coll, id: +id, why: 'same-new-id' });
     }
-    const mergedOut = [];
-    const _skipKeys = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, _base: 1, _wn: 1 };
-    const _diff = (a, bb) => Object.keys(a || {}).filter(k => !_skipKeys[k] && JSON.stringify(a[k]) !== JSON.stringify(bb ? bb[k] : undefined));
     for (const coll in (b.ops || {})) for (const r of b.ops[coll]) {
       if (!r || r.id == null) continue;
       const ex = st('SELECT json FROM rec WHERE coll=? AND id=?').get(String(coll), +r.id);
@@ -3345,6 +3351,13 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
       let prev = null; try { prev = JSON.parse(ex.json); } catch (_) {}
       const prevRev = +(prev && prev.rev || 0);
       const myRev = +(r.rev || 0);
+      /* 0.36.219: مضمون متطابق (فرق rev/وقت حفظ بس) = لا كتابة ولا تعارض ولا نافذة.
+         ده كان بيحصل لحسابات الخزينة لما تبويبين لنفس المستخدم يحفظوا ورا بعض. */
+      if (prev && _sameSubstance(r, prev)) {
+        r._noop = 1;
+        mergedOut.push({ coll: String(coll), id: +r.id, row: prev, merged: false });
+        continue;
+      }
       /* 0.36.196: القرار من الحقول اللي المستخدم عدّلها بس — مش من الـrev.
          كل حقل بييجي مع قيمته الأصلية اللي المستخدم شافها وقت ما بدأ يعدّل:
          - السيرفر زي الأصل → اكتب
@@ -3399,7 +3412,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
           if (myRev <= prevRev) r.rev = prevRev + 1;
         } else {
           const mineDel = Object.keys(base).filter(k => !_skipKeys[k] && !(k in r));
-          const overlap = mineF.concat(mineDel).filter(k => theirF.indexOf(k) >= 0);
+          const overlap = mineF.concat(mineDel).filter(k => theirF.indexOf(k) >= 0 && JSON.stringify(r[k] === undefined ? null : r[k]) !== JSON.stringify(prev[k] === undefined ? null : prev[k]));
           if (!overlap.length) {
             const merged = Object.assign({}, prev);
             mineF.forEach(k => { merged[k] = r[k]; });
@@ -3495,7 +3508,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bed
         const up = st('INSERT INTO rec(coll,id,json) VALUES(?,?,?) ON CONFLICT(coll,id) DO UPDATE SET json=excluded.json');
         const dl = st('DELETE FROM rec WHERE coll=? AND id=?');
         for (const coll in (b.ops || {})) for (const r of b.ops[coll]) {
-          if (!r || r.id == null) continue;
+          if (!r || r.id == null || r._noop) continue;   /* 0.36.219: متطابق المضمون — مفيش كتابة ولا rev جديد */
           /* 0.36.196: إقفال اليوم من جهازين = إقفالة واحدة — الفحص جوه نفس المعاملة */
           if (String(coll) === 'closings' && !r.canceled) {
             const _d = String(r.date || '').slice(0, 10), _sc = String(r.scope || 'day');
@@ -4057,7 +4070,7 @@ function openBrowser(url) {
   if (!OPEN_BROWSER) return;
   try {
     const cp = require('child_process');
-    if (process.platform === 'win32') cp.spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+    if (process.platform === 'win32') cp.spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     else if (process.platform === 'darwin') cp.spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
     else cp.spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
   } catch (_) { }

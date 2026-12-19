@@ -591,7 +591,7 @@ async function runInstall() {
           launchDetached(srvExe, ['--no-open', '--service'], TARGET, { hidden: true, onError: e => log('تعذّر تشغيل السيرفر: ' + (e && e.message)) });
           log('السيرفر بدأ مخفي — بستنى يرد… (أي خطأ بيتكتب في data\\log.txt)');
         } else {
-          const child = spawn(srvExe, ['--no-open', '--service'], { detached: true, stdio: 'ignore', cwd: TARGET });
+          const child = spawn(srvExe, ['--no-open', '--service'], { detached: true, stdio: 'ignore', cwd: TARGET, windowsHide: true });
           child.on('error', e => log('!! could not start server: ' + (e && e.message)));
           child.unref();
           log('السيرفر بدأ — بستنى يرد…');

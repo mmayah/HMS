@@ -259,10 +259,10 @@
     status: 'الحالة', by: 'بواسطة', month: 'الشهر', method: 'طريقة الدفع', ref: 'المرجع', reason: 'السبب',
     updated_at: 'آخر تحديث', updatedAt: 'آخر تحديث', at: 'الوقت', sec: 'الثانية', section: 'الشاشة', detail: 'التفاصيل',
     invId: 'الفاتورة', uses: 'الاستخدام', canceled: 'ملغي', op: 'العملية', val: 'القيمة', act: 'الإجراء', user: 'المستخدم' };
-  var FHIDE = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, sec: 1, _del: 1 };
+  var FHIDE = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, sec: 1, _del: 1, _wn: 1, savedAt: 1, _savedAt: 1, lastSavedAt: 1 };
   /* 0.36.119: المقارنة بتتجاهل حقول الحفظ — من غير كده السجل اللي ما اتغيرش كان بيتبعت كل حفظة
      ورقم rev بتاعه بيزيد، فبتحصل تعارضات وهمية وحلقة حفظ مستمرة */
-  var BOOK = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, _base: 1 };
+  var BOOK = { rev: 1, updatedAt: 1, updatedBy: 1, updated_at: 1, _base: 1, _wn: 1, savedAt: 1, _savedAt: 1, lastSavedAt: 1 };
   function norm(o) { try { var c = {}; Object.keys(o || {}).forEach(function (k) { if (!BOOK[k]) c[k] = o[k]; }); return JSON.stringify(c); } catch (e) { return JSON.stringify(o); } }
   var _normCache = new Map();
   function normJ(j) {
@@ -349,6 +349,16 @@
     var b = BASE.get(c.coll) || new Map();
     b.set(+c.id, JSON.stringify(c.rec)); BASE.set(c.coll, b);
   }
+  /* 0.36.219: تعارض وهمي = نسختي ونسخة السيرفر متطابقين في المضمون والفرق بس
+     rev/وقت حفظ/مين حفظ — بيتداوى بصمت (ناخد نسخة السيرفر) ومفيش نافذة أبدًا.
+     بيحصل لما نفس المستخدم فاتح تبويبين أو التحديث فتح تبويب تاني. */
+  function phantomConflict(c) {
+    if (!c || !c.rec || !S) return false;
+    var local = ((S[c.coll] || []).concat((S._del && S._del[c.coll]) || []))
+      .filter(function (r) { return +r.id === +c.id; })[0];
+    if (!local) return false;
+    return norm(local) === norm(c.rec);
+  }
   /* ---------- الحفظ ---------- */
   function flush(ms) {
     clearTimeout(saveT);
@@ -430,7 +440,17 @@
       }
       if (e.status === 409) {
         var _b = e.body || {};
-        var _cf = _b.conflicts || [];
+        var _cfAll = _b.conflicts || [];
+        var _phantom = _cfAll.filter(phantomConflict);
+        var _cf = _cfAll.filter(function (c) { return !phantomConflict(c); });
+        if (_phantom.length && !_cf.length) {
+          /* كلها تعارضات وهمية: ناخد نسخة السيرفر ونكمل من غير أي نافذة */
+          frozen = null;
+          _phantom.forEach(takeTheirs);
+          pull(false).then(function () { safeRender(); okBar(); });
+          return;
+        }
+        _phantom.forEach(takeTheirs);
         if (_b.hard) {
           frozen = null;
           var _txt = _cf.slice(0, 5).map(function (c) {
@@ -1242,7 +1262,7 @@
   if (window.__NH_TEST__) {
     NH._test = {
       applyDelta: applyDelta, mergeRemote: mergeRemote, buildPayload: buildPayload,
-      esc2: esc2, conflictFieldsHtml: conflictFieldsHtml, dbWarnHtml: dbWarnHtml, colls: colls,
+      esc2: esc2, norm: norm, phantomConflict: phantomConflict, conflictFieldsHtml: conflictFieldsHtml, dbWarnHtml: dbWarnHtml, colls: colls,
       setCtx: function (o) {
         S = o.S; BASE = o.BASE; SBASE = o.SBASE; MB = o.MB; SEEN = o.SEEN || {};
         VER = o.VER || 0; SEQ = o.SEQ == null ? null : o.SEQ;

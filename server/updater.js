@@ -502,7 +502,8 @@ function makeUpdater(ctx) {
       const badJs = [];
       for (const f of fs.readdirSync(root)) {
         if (!/\.js$/i.test(f)) continue;
-        const r = require('child_process').spawnSync(process.execPath, ['--check', path.join(root, f)], { encoding: 'utf8', timeout: 30000 });
+        /* 0.36.219: windowsHide إجباري — من غيره كل فحص ملف كان بيومض نافذة Node */
+        const r = require('child_process').spawnSync(process.execPath, ['--check', path.join(root, f)], { encoding: 'utf8', timeout: 30000, windowsHide: true });
         if (r.status !== 0) badJs.push(f);
       }
       if (badJs.length) throw new Error('ملفات فيها خطأ في التحديث: ' + badJs.join('، '));

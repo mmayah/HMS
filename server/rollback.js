@@ -37,7 +37,7 @@ function copyTree(src, dst, skip) {
 }
 
 function startServer() {
-  const ch = spawn(process.execPath, ['server.js', '--port=' + PORT], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+  const ch = spawn(process.execPath, ['server.js', '--port=' + PORT, '--no-open'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
   ch.unref();
   log('server started pid ' + ch.pid + ' port ' + PORT);
   return ch.pid;

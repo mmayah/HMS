@@ -97,7 +97,7 @@ module.exports.run = async function (argv) {
 
     let newPid = 0;
     if (!NO_SPAWN) {
-      const ch = spawn(CUR, ['--port=' + PORT], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+      const ch = spawn(CUR, ['--port=' + PORT, '--no-open'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
       ch.on('error', e => log('spawn new exe failed: ' + e.message));
       ch.unref();
       newPid = ch.pid;
@@ -110,7 +110,7 @@ module.exports.run = async function (argv) {
         const badName = path.join(ROOT, '.update-bad-' + Date.now() + '.exe');
         try { fs.renameSync(CUR, badName); } catch (_) {}
         fs.renameSync(oldName, CUR);
-        const ch2 = spawn(CUR, ['--port=' + PORT], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+        const ch2 = spawn(CUR, ['--port=' + PORT, '--no-open'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
         ch2.unref();
         writeResult({ ok: false, from: FROM, to: TO, at: new Date().toISOString(), mode: 'exe', error: 'new exe failed health check — old version restored', badExe: badName });
         try { fs.unlinkSync(NEWEXE); } catch (_) {}
@@ -132,7 +132,7 @@ module.exports.run = async function (argv) {
     writeResult({ ok: false, from: FROM, to: TO, at: new Date().toISOString(), mode: 'exe', error: String(e && e.message) });
     if (!NO_SPAWN) {
       try {
-        const ch = spawn(CUR, ['--port=' + PORT], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+        const ch = spawn(CUR, ['--port=' + PORT, '--no-open'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
         ch.on('error', e => log('spawn old exe failed: ' + e.message));
         ch.unref();
       } catch (_) { }
