@@ -23,7 +23,7 @@ const fdate=d=>d?String(d).slice(0,10).split('-').reverse().join('/'):'';
 const mkey=d=>{const v=String(d==null?'':d);return /^\d{4}-\d{2}/.test(v)?v.slice(0,7):''};
 const MONARR=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const mname=k=>MONTHS[+String(k).slice(5,7)-1]+' '+String(k).slice(0,4);
-const age=bd=>{if(!bd)return '';const b=new Date(bd);if(isNaN(b))return '';const n=new Date();
+const age=bd=>{if(!bd)return '';const b=new Date(bd);if(isNaN(b))return '';const n=demoNow()||new Date();
  let a=n.getFullYear()-b.getFullYear();const m=n.getMonth()-b.getMonth();if(m<0||(m===0&&n.getDate()<b.getDate()))a--;return a>=0?a:''};
 
 /* ===== 0.26.0: قوائم منسدلة قابلة للبحث (datalist) ===== */
@@ -395,6 +395,49 @@ const parseBirthInput=v=>{const t=String(v||'').trim();if(!t)return '';
   return (dt.getFullYear()===y&&dt.getMonth()===mo-1&&dt.getDate()===d)?t:null}
  return null};
 const birthDisp=v=>{const m=String(v||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?(m[3]+'/'+m[2]+'/'+m[1]):String(v||'')};
+/* HMS: إدخال السن بدل تاريخ الميلاد — birth الداخلي يفضل موجود للحسابات،
+   ولو محسوب من سن مدخل بيتميز birthEstimated عشان ما يتقدمش كتاريخ دقيق */
+const ageParts=bd=>{const m=String(bd||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!m)return null;
+ const t=TODAY().split('-').map(Number),b=[+m[1],+m[2],+m[3]];
+ if(m[0]>TODAY())return null;let y=t[0]-b[0],mo=t[1]-b[1];if(t[2]<b[2])mo--;
+ if(mo<0){y--;mo+=12}return y<0?null:{y,mo}};
+const birthFromAge=(y,mo)=>{const t=TODAY().split('-').map(Number);
+ let yy=t[0]-y,mm=t[1]-mo;while(mm<1){mm+=12;yy--}
+ const last=new Date(yy,mm,0).getDate(),dd=Math.min(t[2],last);
+ return yy+'-'+pad2(mm)+'-'+pad2(dd)};
+const parseAgeInput=(yv,mv)=>{const ys=String(yv==null?'':yv).trim(),ms=String(mv==null?'':mv).trim();
+ if(!ys&&!ms)return{empty:true};
+ if((ys&&!/^\d+$/.test(ys))||(ms&&!/^\d+$/.test(ms)))return{error:'السن لازم أرقام صحيحة: سنين وشهور'};
+ const y=ys?+ys:0,mo=ms?+ms:0;
+ if(y>120||mo>11||(y===120&&mo>0))return{error:'السن لازم يكون من 0 لـ 120 سنة، والشهور من 0 لـ 11'};
+ return{y,mo,birth:birthFromAge(y,mo)}};
+const nidBirth=v=>{const d=String(v||'').replace(/\D/g,'');if(!/^[23]\d{13}$/.test(d))return '';
+ const y=(d[0]==='2'?1900:2000)+ +d.slice(1,3),mo=+d.slice(3,5),dd=+d.slice(5,7);
+ const dt=new Date(y,mo-1,dd);
+ if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==dd)return '';
+ const iso=y+'-'+pad2(mo)+'-'+pad2(dd),ap=ageParts(iso);
+ return (iso<=TODAY()&&ap&&ap.y<=120)?iso:''};
+const resolveBirth=(f,oldP)=>{const a=parseAgeInput(f.ageY,f.ageM);if(a.error)return a;
+ const nb=nidBirth(f.nid),old=oldP||{};
+ if(a.empty)return nb?{birth:nb,birthEstimated:0}:{birth:'',birthEstimated:0};
+ const op=ageParts(old.birth);
+ if(old.birth&&op&&op.y===a.y&&op.mo===a.mo&&!nb)
+  return{birth:old.birth,birthEstimated:old.birthEstimated?1:0,ageEntered:old.ageEntered};
+ if(nb){const np=ageParts(nb);
+  /* الرقم القومي الدقيق يكسب لو متوافق مع السن المدخل تقريبًا */
+  if(np&&np.y===a.y&&(a.mo===0||np.mo===a.mo))return{birth:nb,birthEstimated:0};
+  if(old.birth&&op&&op.y===a.y&&op.mo===a.mo)
+   return{birth:old.birth,birthEstimated:old.birthEstimated?1:0,ageEntered:old.ageEntered}}
+ return{birth:a.birth,birthEstimated:1,ageEntered:{y:a.y,mo:a.mo,at:TODAY()}}};
+const ageTxt=(bd,est)=>{const a=ageParts(bd);if(!a)return '';
+ const t=a.y?(a.y+' سنة'+(a.mo?' و'+a.mo+' شهور':'')):(a.mo?a.mo+' شهور':'أقل من شهر');
+ return t+(est?' (تقريبي)':'')};
+const ageFieldsHTML=d=>{const ap=(d.ageY!==undefined||d.ageM!==undefined)?{y:d.ageY,mo:d.ageM}:(ageParts(d.birth)||{y:'',mo:''});
+ return '<label>السن (اختياري)<span style="display:flex;gap:8px">'
+ +'<input name=ageY type=number min=0 max=120 step=1 inputmode=numeric placeholder="سنين" aria-label="السن بالسنين" value="'+esc(ap.y)+'">'
+ +'<input name=ageM type=number min=0 max=11 step=1 inputmode=numeric placeholder="شهور" aria-label="شهور إضافية" value="'+esc(ap.mo)+'"></span>'
+ +'<small class=hint>سنين + شهور إضافية (مهمة للأطفال والرضع)'+(d.birthEstimated?' · تاريخ الميلاد الحالي تقريبي محسوب من السن':'')+'</small></label>'};
+
 /* 0.36.32: مصدر واحد لأرقام المدير — كل الشاشات بتنادي على الدالتين دول */
 /* 0.36.156: المستحق على المرضى = صافي رصيد كل مريض (بعد الدفعات المقدمة والمرتجعات) مش مجموع باقي الفواتير */
 const patDues=s=>r2((s.patients||[]).reduce((t,p)=>t+Math.max(0,patBalance(s,p.id)),0));
@@ -668,7 +711,7 @@ function AUD(action,entity,ref,detail){
  }catch(e){}
 }
 /* 0.36.18: تسجيل التغيير على مستوى الحقل (قبل/بعد) */
-const AUD_FLD={name:'الاسم',phone:'التليفون',nid:'الرقم القومي',sex:'النوع',birth:'تاريخ الميلاد',gov:'المحافظة',markaz:'المركز',addr:'العنوان',notes:'ملاحظات',nation:'الجنسية',marital:'الحالة الاجتماعية',blood:'فصيلة الدم',updated_at:'تاريخ التعديل',salary:'المرتب',allow:'البدلات',job:'الوظيفة',dept:'القسم',hired:'تاريخ التعيين',code:'الكود',attPin:'الرقم السري',photo:'الصورة',ing:'المادة الفعالة',alt:'البدائل',buy:'سعر الشراء',sell:'سعر البيع',min:'الحد الأدنى',qty:'الكمية',amt:'المبلغ',price:'السعر',status:'الحالة',date:'التاريخ',time:'الوقت',disc:'الخصم',paid:'المدفوع',vat:'الضريبة',payer:'الجهة',cover:'نسبة التحمل',type:'النوع',kind:'النوع',result:'النتيجة',action:'الإجراء',ownerName:'المسؤول',target:'تاريخ الاستهداف',issue:'الملاحظة',place:'المكان',reportOk:'التقرير مظبوط؟'};
+const AUD_FLD={name:'الاسم',phone:'التليفون',nid:'الرقم القومي',sex:'النوع',birth:'السن/تاريخ الميلاد التقريبي',birthEstimated:'السن تقريبي؟',gov:'المحافظة',markaz:'المركز',addr:'العنوان',notes:'ملاحظات',nation:'الجنسية',marital:'الحالة الاجتماعية',blood:'فصيلة الدم',updated_at:'تاريخ التعديل',salary:'المرتب',allow:'البدلات',job:'الوظيفة',dept:'القسم',hired:'تاريخ التعيين',code:'الكود',attPin:'الرقم السري',photo:'الصورة',ing:'المادة الفعالة',alt:'البدائل',buy:'سعر الشراء',sell:'سعر البيع',min:'الحد الأدنى',qty:'الكمية',amt:'المبلغ',price:'السعر',status:'الحالة',date:'التاريخ',time:'الوقت',disc:'الخصم',paid:'المدفوع',vat:'الضريبة',payer:'الجهة',cover:'نسبة التحمل',type:'النوع',kind:'النوع',result:'النتيجة',action:'الإجراء',ownerName:'المسؤول',target:'تاريخ الاستهداف',issue:'الملاحظة',place:'المكان',reportOk:'التقرير مظبوط؟'};
 const audFld=k=>AUD_FLD[k]||k;
 function AUDD(action,entity,ref,before,after,extra,only){
  try{
@@ -1521,9 +1564,15 @@ function VErCase(id){const s=store(),c=(s.er||[]).find(x=>x.id===id);
  +'<button class="add sm grey" onclick="go(\'er\')">رجوع</button></div></div>';
  return h}
 async function erEnsurePatient(s,c){
- if(c.patient&&pat(s,c.patient))return pat(s,c.patient);
+ if(c.patient&&pat(s,c.patient)){const ep=pat(s,c.patient);
+  if(!ep.birth&&+c.age>0){ep.birth=birthFromAge(Math.min(+c.age,120),0);ep.birthEstimated=1;
+   ep.ageEntered={y:Math.min(+c.age,120),mo:0,at:TODAY(),src:'er'}}
+  return ep}
+ const _erAge=+c.age||0;
  const p={id:nid(s,'patients'),no:String(+s.cfg.fileno||1),name:c.name,phone:c.phone||'',nid:'',sex:c.sex||'',
-  birth:'',gov:'',markaz:'',addr:'',notes:'من الطوارئ — '+(c.complaint||''),created:TODAY(),docs:[]};
+  birth:_erAge>0?birthFromAge(Math.min(_erAge,120),0):'',birthEstimated:_erAge>0?1:0,
+  ageEntered:_erAge>0?{y:Math.min(_erAge,120),mo:0,at:TODAY(),src:'er'}:undefined,
+  gov:'',markaz:'',addr:'',notes:'من الطوارئ — '+(c.complaint||''),created:TODAY(),docs:[]};
  s.cfg.fileno=(+s.cfg.fileno||1)+1;s.patients.push(p);c.patient=p.id;return p}
 window.erToClinic=async id=>{const s=store(),c=(s.er||[]).find(x=>x.id===id);if(!c)return;
  const p=await erEnsurePatient(s,c);
@@ -9123,7 +9172,7 @@ function patDiscTxt(s,pid){
 function patStickyHead(s,p,bal){
  const d=patDiscTxt(s,p.id);
  let h='<div class="patstick noprint"><div class=ps-main><b>'+esc(p.name)+'</b>'
-  +'<span class=hint>ملف '+esc(p.no)+(age(p.birth)?' · '+age(p.birth)+' سنة':'')+'</span>'
+  +'<span class=hint>ملف '+esc(p.no)+(ageTxt(p.birth,p.birthEstimated)?' · '+ageTxt(p.birth,p.birthEstimated):'')+'</span>'
   +(p.phone?'<a class=ps-tel dir=ltr href="tel:'+esc(p.phone)+'">📞 '+esc(p.phone)+'</a>':'')+'</div><div class=ps-chips>';
  if(d)h+='<span class="chip '+(d.st.cls==='ok'?'ok':'over')+'" title="'+esc(d.parts.join(' · ')||'لا توجد نسب خصم')+'">🎫 '+esc(d.name)+' · '+esc(d.st.t)+'</span>';
  else h+='<span class="chip grey">بلا عضوية</span>';
@@ -9437,7 +9486,7 @@ function VPatient(id,edit){const s=store();const isNew=!id;
   h+='<div class="phead patphead"><div class=pav>'+esc(String(p.name||'?').trim().charAt(0))+'</div><div class=pinfo>'
    +'<h2>'+esc(p.name)+'</h2>'
    +'<div class=pmata><span>📁 ملف <b>'+esc(p.no)+'</b></span>'+(p.phone?'<span dir=ltr>📞 '+esc(demoPhone(p))+'</span>':'')
-   +(p.sex?'<span>'+esc(p.sex)+'</span>':'')+(age(p.birth)?'<span>'+age(p.birth)+' سنة</span>':'')
+   +(p.sex?'<span>'+esc(p.sex)+'</span>':'')+(ageTxt(p.birth,p.birthEstimated)?'<span>'+ageTxt(p.birth,p.birthEstimated)+'</span>':'')
    +(locTxt(p)?'<span>📍 '+esc(locTxt(p))+'</span>':'')+(ctFor(s,p.id)?(()=>{const _m=ctFor(s,p.id),_st=ctStateTxt(s,_m),_d=ctDue(s,_m);
    return '<span class="'+(_st.cls==='ok'?'ok':'over')+'">🎫 '+esc(ctTypeName(s,_m.type)||'عضوية')+' · '+esc(_st.t)+' · '+esc(_m.no||'')+(_d.due>0?' · مستحق '+num(_d.due)+' ج':'')+'</span>'})():'')+(bal>0?'<span class=over>عليه <b>'+num(bal)+'</b> ج</span>':(bal<0?'<span class=ok>له رصيد <b>'+num(-bal)+'</b> ج</span>':''))+'</div></div></div>';
   try{if(window.__lockBy&&+window.__lockBy.id===+p.id)h+='<div class=panel style="border-color:#B7791F;background:rgba(183,121,31,.08)"><b>⚠ هذا الملف مفتوح عند '+esc(window.__lockBy.by||'')+'</b><p class=hint>لا يمكن حفظ تعديلات عليه في الوقت نفسه — يمكنك الاطلاع فقط.</p></div>'}catch(e){}
@@ -9537,7 +9586,7 @@ function VPatient(id,edit){const s=store();const isNew=!id;
   +'<label>التليفون<input name=phone value="'+esc(d.phone||'')+'" inputmode=tel dir=ltr></label>'
   +'<label>الرقم القومي (اختياري)<input name=nid value="'+esc(d.nid||'')+'" inputmode=numeric dir=ltr maxlength=14></label>'
   +'<label>النوع<select name=sex required><option value="" '+(d.sex?'':'selected')+' disabled>اختر…</option><option '+(d.sex==='ذكر'?'selected':'')+'>ذكر</option><option '+(d.sex==='أنثى'?'selected':'')+'>أنثى</option></select></label>'
-  +'<label>تاريخ الميلاد (يوم/شهر/سنة)<input name=birth inputmode=numeric placeholder="31/12/1990" value="'+esc(birthDisp(d.birth||''))+'"><small class=hint>اكتبه يوم/شهر/سنة، مثال 31/12/1990</small></label>'
+  +ageFieldsHTML(d)
  +'</div><div class=fg-h>بيانات إضافية</div><div class=fgrid>'
  +'<label>الحالة الاجتماعية<select name=marital>'+['','أعزب','متزوج','مطلق','أرمل'].map(v=>'<option value="'+v+'"'+((d.marital||'')===v?' selected':'')+'>'+(v||'—')+'</option>').join('')+'</select></label>'
  +'<label>فصيلة الدم<select name=blood>'+['','A+','A-','B+','B-','AB+','AB-','O+','O-'].map(v=>'<option value="'+v+'"'+((d.blood||'')===v?' selected':'')+'>'+(v||'—')+'</option>').join('')+'</select></label>'
@@ -9572,9 +9621,8 @@ window.patSave=async(ev,id)=>{ev.preventDefault();if(!canAct('patientEdit'))retu
  const _oldP=id?(pat(s,id)||{}):{};
  const _oldPh=String(_oldP.phone||'').replace(/\D/g,'');
  if(_ph0&&_ph0!==_oldPh&&!/^01[0-9]{9}$/.test(_ph0))return warn('التليفون لازم 11 رقم ويبدأ بـ 01 — اللي مكتوب: '+esc(String(f.phone||'')),'التليفون');
- const _bd0=parseBirthInput(f.birth);
- if(_bd0===null)return warn('تاريخ الميلاد لازم يكون يوم/شهر/سنة صحيح، مثال 31/12/1990.','تاريخ الميلاد');
- if(_bd0&&_bd0!==String(_oldP.birth||'')&&_bd0>TODAY())return warn('تاريخ الميلاد في المستقبل — اكتب تاريخ صح.','تاريخ الميلاد');
+ const _rb0=resolveBirth(f,_oldP);
+ if(_rb0.error)return warn(_rb0.error,'السن');
  const _before=id?Object.assign({},pat(s,id)||{}):{};
  let markaz=String(f.markaz||'').trim();
  if(markaz==='__new')markaz=String(f.newmark||'').trim();
@@ -9596,11 +9644,11 @@ window.patSave=async(ev,id)=>{ev.preventDefault();if(!canAct('patientEdit'))retu
  let p=id?pat(s,id):null;
  if(!p){p={id:nid(s,'patients'),no:'',created:TODAY(),createdAt:Date.now(),by:(curUser()||{}).u||''};
   p.no=String(+s.cfg.fileno||1);s.cfg.fileno=(+s.cfg.fileno||1)+1;s.patients.push(p)}
- p.name=name;p.phone=String(f.phone||'').trim();p.nid=nidv;p.sex=f.sex||p.sex||'';p.birth=_bd0||'';
+ p.name=name;p.phone=String(f.phone||'').trim();p.nid=nidv;p.sex=f.sex||p.sex||'';p.birth=_rb0.birth||'';p.birthEstimated=_rb0.birthEstimated?1:0;if(_rb0.ageEntered)p.ageEntered=_rb0.ageEntered;else delete p.ageEntered;
  p.gov=f.gov||'';p.markaz=markaz;p.addr=String(f.addr||'').trim();p.notes=String(f.notes||'').trim();
  p.marital=String(f.marital||'').trim();p.blood=String(f.blood||'').trim();p.nation=String(f.nation||'').trim()||'مصري';p.updated_at=Date.now();
  AUDD(id?'edit':'add','مريض',p.id,_before,p,(id?'تعديل ':'تسجيل ')+name+' — ملف '+p.no+(p.phone?' — '+p.phone:''),
-  ['name','phone','nid','sex','birth','gov','markaz','addr','notes','marital','blood']);
+  ['name','phone','nid','sex','birth','birthEstimated','gov','markaz','addr','notes','marital','blood']);
  save(s);toast(id?'تم حفظ البيانات ✅':'تم التسجيل المريض — ملف '+p.no);pDraft=null;go('patient-'+p.id)};
 window.bookFor=pid=>{bookPid=+pid;bookMode=true;qClinic=null;bookClinicChosen=false;go('queue')};
 /* 0.36.116: اختيار العيادة صريح — لا يوجد عيادة افتراضية. الاقتراح بس لو عنده تاريخ زيارة فعلي */
@@ -9805,7 +9853,7 @@ function qpForm(){const s=store();const d=qpD||qpBlank();
   +'<label>التليفون<input name=phone dir=ltr value="'+esc(d.phone)+'" placeholder="01xxxxxxxxx"></label>'
   +'<label>الرقم القومي (اختياري)<input name=nid dir=ltr value="'+esc(d.nid)+'" maxlength=14></label>'
   +'<label>النوع<select name=sex required><option value="" '+(d.sex?'':'selected')+' disabled>اختر…</option><option'+(d.sex==='ذكر'?' selected':'')+'>ذكر</option><option'+(d.sex==='أنثى'?' selected':'')+'>أنثى</option></select></label>'
-  +'<label>تاريخ الميلاد (يوم/شهر/سنة)<input name=birth inputmode=numeric placeholder="31/12/1990" value="'+esc(birthDisp(d.birth))+'"></label>'
+  +ageFieldsHTML(d)
   +'<label>المحافظة<select name=gov required onchange="qpGov(this.value)"><option value="" '+(d.gov?'':'selected')+' disabled>اختر المحافظة…</option>'+s.govs.map(g=>'<option value="'+esc(g.name)+'" '+(d.gov===g.name?'selected':'')+'>'+esc(g.name)+'</option>').join('')+'</select></label>'
   +'<label>المركز / المدينة<select name=markaz id=qpmark required><option value="" '+(d.markaz?'':'selected')+' disabled>اختر المركز…</option>'+Array.from(new Set(((s.govs.find(g=>g.name===d.gov)||{}).centers||[]))).map(c=>'<option value="'+esc(c)+'" '+(d.markaz===c?'selected':'')+'>'+esc(c)+'</option>').join('')+'</select></label>'
   +'<div class=fbtns><button class=add type=button onclick="qpSaveEl(this)">حفظ</button><button class="add grey" type=button onclick="qpCancel()">إلغاء</button></div></div></div>';
@@ -9828,10 +9876,9 @@ function qpDo(f){
  if(!String(f.sex||'').trim())return toast('اختر النوع (ذكر / أنثى)');
  if(!String(f.gov||'').trim())return toast('اختر المحافظة');
  if(!String(f.markaz||'').trim())return toast('اختر المركز / المدينة');
- const _bd=parseBirthInput(f.birth);
- if(_bd===null)return toast('تاريخ الميلاد لازم يكون يوم/شهر/سنة صحيح');
- if(_bd&&_bd>TODAY())return toast('تاريخ الميلاد في المستقبل');
- const p={id:nid(s,'patients'),no:String(+s.cfg.fileno||1),name:nm,phone:ph,nid:nd,sex:String(f.sex).trim(),birth:_bd||'',
+ const _rb=resolveBirth(f,null);
+ if(_rb.error)return toast(_rb.error);
+ const p={id:nid(s,'patients'),no:String(+s.cfg.fileno||1),name:nm,phone:ph,nid:nd,sex:String(f.sex).trim(),birth:_rb.birth||'',birthEstimated:_rb.birthEstimated?1:0,ageEntered:_rb.ageEntered,
   gov:String(f.gov||'').trim(),markaz:String(f.markaz||'').trim(),addr:'',notes:'',created:TODAY(),createdAt:Date.now(),
   by:(curUser()||{}).u||'',updated_at:Date.now(),deleted:false};
  s.cfg.fileno=(+s.cfg.fileno||1)+1;s.patients.push(p);save(s);
@@ -16101,7 +16148,7 @@ function VMedFile(pid){const s=store(),p=pat(s,pid);
  const row=(r,m)=>'<div class=invrow><span class=no>'+fdate(r.date)+'</span><span class=m>'+m+'</span></div>';
  let h='<div class=crumb><a href="#" onclick="go(\'patient-'+pid+'\');return false">← ملف المريض</a></div>';
  h+='<div class=phead><div class=pav>🩺</div><div class=pinfo><h2>الملف الطبي — '+esc(p.name)+'</h2>'
-  +'<div class=pmata><span>📁 ملف <b>'+esc(p.no)+'</b></span>'+(age(p.birth)?'<span>'+age(p.birth)+' سنة</span>':'')
+  +'<div class=pmata><span>📁 ملف <b>'+esc(p.no)+'</b></span>'+(ageTxt(p.birth,p.birthEstimated)?'<span>'+ageTxt(p.birth,p.birthEstimated)+'</span>':'')
   +(p.sex?'<span>'+esc(p.sex)+'</span>':'')+(al.length?'<span class=over>⚠️ حساسية: '+al.length+'</span>':'')+'</div></div></div>';
  h+='<div class="panel noprint"><button class="add sm" onclick="medPrint('+pid+')">'+ICO.printer+' طباعة الملف الطبي A4</button> '
   +'<button class="add sm grey" onclick="go(\'patacc-'+pid+'\')">🧾 حساب المريض</button></div>';
@@ -16186,7 +16233,7 @@ window.medPrint=pid=>{if(vIsLocked())return warn('الملف الطبي مقفو
   +'<div class=doc-sub>خطة العلاج</div>'+T(['التاريخ','الخطة','الدكتور'],pl.map(r=>[fdate(r.date),esc(r.plan),esc(r.doctor||'')]))
   +'<div class=doc-sub>الموافقات المستنيرة</div>'+T(['التاريخ','النوع','الإجراء','الموقّع','الشاهد'],cn.map(r=>[fdate(r.date),esc(r.kind),esc(r.procedure||''),esc(r.signedBy||''),esc(r.witness||'')]));
  const html=PRINT.doc({title:'الملف الطبي',sub:esc(p.name)+' — ملف '+(esc(p.no)||'—'),
-  meta:['التاريخ : '+fdate(TODAY()),'السن : '+(age(p.birth)?age(p.birth)+' سنة':'—'),'الهاتف : '+(esc(p.phone)||'—')],
+  meta:['التاريخ : '+fdate(TODAY()),'السن : '+(ageTxt(p.birth,p.birthEstimated)||'—'),'الهاتف : '+(esc(p.phone)||'—')],
   body,signs:['الدكتور المعالج','المريض / ولي الأمر']});
  const w=window.open('','_blank');
  if(!w)return toast('المتصفح منع فتح نافذة الطباعة');
@@ -16203,9 +16250,9 @@ function bandHTML(pid,forPrint){const s=store(),p=pat(s,pid);
  const dept=a?((s.departments||[]).find(d=>+d.id===+a.dept)||{}).name||'':'';
  const bed=a?((s.beds||[]).find(b=>+b.id===+a.bed)||{}).name||'':'';
  const c=s.cfg||{};
- const info=[['الاسم',p.name],['رقم الملف',p.no],['السن/النوع',(age(p.birth)?age(p.birth)+' سنة':'—')+' · '+(p.sex||'—')],
+ const info=[['الاسم',p.name],['رقم الملف',p.no],['السن/النوع',(ageTxt(p.birth,p.birthEstimated)||'—')+' · '+(p.sex||'—')],
   ['القسم/السرير',a?(dept+' · '+bed):'غير منوّم'],['الهاتف',p.phone||'—'],['التاريخ',fdate(TODAY())]];
- const agx=(age(p.birth)?age(p.birth)+' سنة':'')+' · '+esc(p.sex||'')+' · '+fdate(TODAY());
+ const agx=(ageTxt(p.birth,p.birthEstimated)||'')+' · '+esc(p.sex||'')+' · '+fdate(TODAY());
  const band='<div class=wband>'
   +'<div class=wb-l><div class=wb-co>'+esc(brandOf())+'</div><div class=wb-en>'+esc(brandEnOf())+'</div>'
   +'<div class=wb-nm>'+esc(p.name)+'</div>'
@@ -16215,7 +16262,7 @@ function bandHTML(pid,forPrint){const s=store(),p=pat(s,pid);
  const labels=[];for(let i=0;i<4;i++)labels.push('<div class=slabel>'
   +'<div class=sl-h>'+esc(c.name||'')+'</div>'
   +'<div class=sl-n>'+esc(p.name)+'</div>'
-  +'<div class=sl-l>ملف <b>'+esc(p.no||'')+'</b>'+(a?' · '+esc(bed):'')+' · '+(age(p.birth)?age(p.birth)+' سنة':'')+'</div>'
+  +'<div class=sl-l>ملف <b>'+esc(p.no||'')+'</b>'+(a?' · '+esc(bed):'')+' · '+(ageTxt(p.birth,p.birthEstimated)||'')+'</div>'
   +'<div class=sl-f><span>نوع العينة: ..............</span><span>'+fdate(TODAY())+'</span></div>'
   +'<div class=sl-f><span>الفحص: ....................</span><span>التوقيع: ......</span></div></div>');
  return '<div class=sheet><div class=sheet-t>سوار المعصم</div>'+band
