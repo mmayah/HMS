@@ -1707,7 +1707,12 @@ function filterRow(u, coll, row, off, chatIdent) {
   if (!all && coll === 'doctors' && !['settings', 'accounts', 'hr', 'payroll'].some(p => pages.includes(p))) return stripRowFields(row, DOC_SECRET);
   return row;
 }
-function filterState(u, stObj) {
+/* HMS fast first load: heavy history collections are NOT in bootstrap.
+   Login/home/devset become interactive on core state; the client then pulls
+   these in small chunks in the background (see /api/boot-chunk). */
+const BOOT_HEAVY = ['patients', 'appts', 'admissions', 'er', 'surgeries', 'invoices', 'pays', 'orders', 'rxs', 'moves', 'expenses', 'charges', 'claims', 'att', 'attPunch', 'eiDocs', 'audit'];
+const DEV_BOOT = ['clinics', 'doctors', 'services', 'departments', 'units', 'items', 'employees', 'beds'];
+function filterState(u, stObj, exclude) {
   const pages = userPages(u);
   const all = pages === null || (u && u.role === 'dev');   /* المطور بيقرأ كل حاجة عشان شاشة إعداداته تشتغل، ومش بيكتب بيانات مستشفى */
   const mods = effMods(stObj);
@@ -1720,6 +1725,7 @@ function filterState(u, stObj) {
   for (const k in stObj) {
     if (k !== 'cfg' && k !== 'govs' && k !== '_id' && !isColl(k)) continue; /* poisoned/unknown coll never ships */
     if (off.has(k)) continue;                                   /* موديول مقفول: بياناته مش بتنزل */
+    if (exclude && exclude.has(k)) continue;                    /* HMS: مجموعة ثقيلة مؤجلة لدفعات الخلفية */
     if (!all && !canColl(u, k)) continue;
     let v = stObj[k];
     if (CHAT_COLLS.includes(k)) {
@@ -1739,9 +1745,12 @@ const LOCK_TTL = 5 * 60 * 1000;
 function lockGet(k) { const r = LOCKS.get(k); if (!r) return null; if (Date.now() - r.at > LOCK_TTL) { LOCKS.delete(k); return null; } return r; }
 const service = makeService({ ROOT: ROOT, DATA: DATA, log: log });
 
-function fullState() {
+function fullState(exclude) {
   const out = Object.create(null);
-  for (const r of st('SELECT coll,id,json FROM rec ORDER BY coll,id').all()) {
+  const rows = exclude && exclude.size
+    ? st('SELECT coll,id,json FROM rec WHERE coll NOT IN (' + [...exclude].map(() => '?').join(',') + ') ORDER BY coll,id').all(...exclude)
+    : st('SELECT coll,id,json FROM rec ORDER BY coll,id').all();
+  for (const r of rows) {
     if (!isColl(r.coll)) continue;   /* legacy poisoned coll (__proto__ etc.) can never 500 the state */
     let row; try { row = JSON.parse(r.json); } catch (_) { continue; }
     (out[r.coll] = out[r.coll] || []).push(row);
@@ -1890,13 +1899,18 @@ function resetChg() {
    ١٤ هوية × حالة سنين = ذاكرة كارثية. الثمن: سحب كامل متزامن لأكتر من ٤ هويات
    بيعيد الحساب (صحّة أول سحب أهم من مشاركة الكاش)، والتشغيل المستقر دلتا أصلًا.
    اللي من غير شات لسه بيشاركوا النسخة حسب الدور/الصفحات/الأفعال. */
-function filteredStateJson(u) {
+function bootExclude(scope) {
+  if (scope === 'core') return new Set(BOOT_HEAVY);
+  if (scope === 'dev') return new Set(Object.keys(COLL_PAGES).filter(c => !DEV_BOOT.includes(c)));
+  return null;
+}
+function filteredStateJson(u, scope) {
   const ver = getVer();
   if (_stateCache.ver !== ver) { _stateCache.ver = ver; _stateCache.map.clear(); }
-  const sig = stateSig(u);
+  const sig = (scope || 'full') + '|' + stateSig(u);
   let hit = _stateCache.map.get(sig);
   if (hit) { _stateCache.map.delete(sig); _stateCache.map.set(sig, hit); return hit; }
-  hit = { json: JSON.stringify(filterState(u, fullState())), gz: null, bodyGz: null, bodyVer: -1 };
+  const _ex = bootExclude(scope); hit = { json: JSON.stringify(filterState(u, fullState(_ex), _ex)), gz: null, bodyGz: null, bodyVer: -1 };
   _stateCache.map.set(sig, hit);
   while (_stateCache.map.size > 4) _stateCache.map.delete(_stateCache.map.keys().next().value);
   return hit;
@@ -2394,15 +2408,23 @@ async function handleApi(req, res, url) {
   if (p === '/api/bootstrap') {
     /* 0.36.195: نفس قايمة writable اللي /api/state بيبعتها — من غيرها أول حفظ على قاعدة فاضية
        كان بيتخطى كل المجموعات بصمت (SEEN فاضي) والبيانات تتوه من غير أي رسالة */
-    const _hit = filteredStateJson(a.u);
+    const _scope = isDev(a.u) ? 'dev' : 'core';
+    const _hit = filteredStateJson(a.u, _scope);
     const _writable = isAdmin(a.u) ? 'null'
       : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c) && c !== 'audit'));
     const _usersJson = JSON.stringify(visUsers(a.u));
     const _bootKey = getVer() + '|' + chgSeq() + '|' + chgEpoch() + '|' + crypto.createHash('sha256').update(_usersJson).digest('hex').slice(0, 12) +
       '|' + (metaGet('backupAt') || '');
     if (!_hit.bootGz || _hit.bootKey !== _bootKey) {
+      let _deferred = [];
+      if (_scope === 'core') {
+        const _mods = effMods({ cfg: metaGet('cfg') }); const _off = offColls(_mods);
+        const _counts = {};
+        for (const r of st('SELECT coll,COUNT(*) n FROM rec WHERE coll IN (' + BOOT_HEAVY.map(() => '?').join(',') + ') GROUP BY coll').all(...BOOT_HEAVY)) _counts[r.coll] = r.n;
+        _deferred = BOOT_HEAVY.filter(c => !_off.has(c) && canColl(a.u, c) && _counts[c] > 0).map(c => ({ coll: c, count: _counts[c] }));
+      }
       const _body = '{"ok":true,"delta":false,"ver":' + JSON.stringify(APP_VER) + ',"version":' + getVer() + ',"seq":' + chgSeq() + ',"epoch":' + JSON.stringify(chgEpoch()) + ',"sig":' + JSON.stringify(deltaSig(a.u)) +
-        ',"state":' + _hit.json + ',"users":' + _usersJson +
+        ',"state":' + _hit.json + ',"deferred":' + JSON.stringify(_deferred) + ',"users":' + _usersJson +
         ',"backupAt":' + JSON.stringify(metaGet('backupAt') || null) +
         ',"lan":' + JSON.stringify(lanAddresses()) +
         ',"port":' + ((server.address() || {}).port || PORT0) +
@@ -2412,6 +2434,24 @@ async function handleApi(req, res, url) {
       _hit.bootKey = _bootKey;
     }
     return sendRaw(req, res, 200, _hit.bootBuf, _hit.bootGz);
+  }
+
+  if (p === '/api/boot-chunk' && m === 'GET') {
+    const coll = String(url.searchParams.get('coll') || '');
+    if (!BOOT_HEAVY.includes(coll)) return send(res, 400, { ok: false, error: 'unknown collection' });
+    if (!canColl(a.u, coll)) return send(res, 403, { ok: false, error: 'not permitted' });
+    const mods = effMods({ cfg: metaGet('cfg') }); const off = offColls(mods);
+    if (off.has(coll)) return send(res, 200, { ok: true, coll: coll, rows: [], next: 0, done: true });
+    const after = Math.max(0, Math.floor(+url.searchParams.get('after') || 0));
+    const limit = Math.max(500, Math.min(5000, Math.floor(+url.searchParams.get('limit') || 3000)));
+    const raw = st('SELECT id,json FROM rec WHERE coll=? AND id>? ORDER BY id LIMIT ?').all(coll, after, limit);
+    const rows = [];
+    for (const r of raw) {
+      let row; try { row = JSON.parse(r.json); } catch (_) { continue; }
+      row = filterRow(a.u, coll, row, off);
+      if (row !== null) rows.push(row);
+    }
+    return send(res, 200, { ok: true, coll: coll, rows: rows, next: raw.length ? +raw[raw.length - 1].id : after, done: raw.length < limit }, req);
   }
 
   if (p === '/api/version') return send(res, 200, { ok: true, version: getVer(), seq: chgSeq(), epoch: chgEpoch(), time: nowISO() });
@@ -3962,7 +4002,7 @@ server.on('listening', () => {
       ...(port !== PORT0 ? ['   NOTE: port ' + PORT0 + ' was busy, so the server is using port ' + port + '. Use the addresses above.'] : []),
       ...(ips.length ? ips.map(ip => '   Other devices:  ' + SCHEME + '://' + ip + ':' + port) : ['   Other devices:  (no network address found)']),
       '  ------------------------------------------------------------',
-      '   Keep this window open. Closing it stops the server.',
+      '   Running in the background. Closing any window does NOT stop it.',
       '   Database: ' + DBF,
       '  ============================================================',
       ''
@@ -4256,7 +4296,7 @@ if (!process.argv.includes('--close-run')) {
   setTimeout(() => {
     try {
       const t = Date.now();
-      filteredStateJson({ role: 'admin', perm: { pages: [] } });
+      filteredStateJson({ role: 'admin', perm: { pages: [] } }, 'core');
       log('state cache warmed in', Date.now() - t, 'ms');
     } catch (e) { log('state cache warm failed', e.message); }
   }, 1500).unref();

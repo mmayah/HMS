@@ -21,6 +21,10 @@
   var SEQ = null, EPOCH = null, SIG = null;
   var GEN = 0;              /* بيزيد مع الخروج/تبديل المستخدم — أي رد سحب قديم بيترمي */
   var pullBusy = null, pullQueued = null, pullQueuedMode = null, pullReqN = 0;
+  /* HMS fast first load: heavy collections arrive in background chunks after
+     login/home is already interactive. Until a collection finishes it is in
+     DEFERRED: buildPayload skips it entirely (no deletes, no partial saves). */
+  var DEFERRED = new Set(), LOADING = false, LOADP = null, LOADPCT = 0;
   var pullFailN = 0, pullRetryT = null, nextPullAt = 0, verBusy = null, pollFailN = 0, nextPollAt = 0, lastFocusCheck = 0;
 
   /* ---------- أدوات ---------- */
@@ -93,7 +97,7 @@
   }
   /* 0.36.97: قبل تسجيل الدخول مفيش «انقطاع» — الشريط بيتخفي بدل ما يخض الموظف */
   function hideBar() { try { mode = 'idle'; var d = bar(); d.className = 'nh-idle'; d.style.display = 'none'; } catch (e) {} }
-  function okBar() { lastOkAt = Date.now(); setBar('ok', 'متصل بالسيرفر · محفوظ ' + hhmm()); }
+  function okBar() { lastOkAt = Date.now(); if (LOADING) { setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%'); return; } setBar('ok', 'متصل بالسيرفر · محفوظ ' + hhmm()); }
 
   /* ---------- قواعد البيانات في الذاكرة ---------- */
   function setBase(remote, keepBase) {
@@ -145,6 +149,7 @@
     colls().forEach(function (c) {
       /* 0.36.130: نبعت المجموعات المسموح بيها بس. لو القايمة لسه ما وصلتش، نبعت اللي السيرفر بعتهالنا فعلاً —
          كده البيانات الافتراضية المحلية لمجموعات ممنوعة (حسابات/بنوك/بنود مصروف) ما تتبعتش وتضيّع الحفظ. */
+      if (DEFERRED.has(c)) return;   /* لسه بيتحمّل في الخلفية — ممنوع حفظ/حذف جزئي */
       if (_wr === undefined) { if (!SEEN[c]) return; }
       else if (_wr && _wr.indexOf(c) < 0) return;
       var b = BASE.get(c) || new Map();
@@ -818,6 +823,7 @@
   /* سحب واحد في المرة: اللي ييجي ولسه فيه سحب شغال بيتلخص في سحب واحد بعده،
      مش طلبات متوازية ترد بترتيب غلط ولا عاصفة طلبات مع كل focus/poll. */
   function pull(how) {
+    if (LOADING && LOADP) return LOADP.then(function () { return pull(how); });
     if (pullBusy) {
       if (how !== 'poll' || pullQueuedMode == null) pullQueuedMode = how;
       if (!pullQueued) {
@@ -900,9 +906,66 @@
       '<button onclick="location.reload()">حاول تاني</button></div>';
   }
 
+  function startDeferredLoad(deferred, gen) {
+    LOADING = true; LOADPCT = 0;
+    var total = deferred.reduce(function (a, d) { return a + (+d.count || 0); }, 0) || 1;
+    var doneRows = 0;
+    setBar('work', 'بيحمّل باقي البيانات في الخلفية… 0%');
+    LOADP = (async function () {
+      try {
+        for (var di = 0; di < deferred.length; di++) {
+          var coll = deferred[di].coll, after = 0, tries = 0;
+          var have = new Set((S[coll] || []).map(function (x) { return +x.id; }));
+          if (!S._del || typeof S._del !== 'object') S._del = {};
+          var b = BASE.get(coll); if (!b) { b = new Map(); BASE.set(coll, b); }
+          var sb = SBASE.get(coll); if (!sb) { sb = new Map(); SBASE.set(coll, sb); }
+          for (;;) {
+            if (gen !== GEN || !TOKEN) return;
+            var r;
+            try {
+              r = await req('/api/boot-chunk?coll=' + encodeURIComponent(coll) + '&after=' + after + '&limit=2000', { timeout: 60000 });
+              tries = 0;
+            } catch (e) {
+              if (++tries > 5) throw e;
+              await sleep(1500 * tries); continue;
+            }
+            if (gen !== GEN || !TOKEN) return;
+            (r.rows || []).forEach(function (row) {
+              var id = +row.id, j = JSON.stringify(row);
+              if (!b.has(id)) b.set(id, j);
+              if (!sb.has(id)) sb.set(id, j);
+              if (have.has(id)) return;   /* صف محلي جديد/معدّل أثناء التحميل يفضل زي ما هو */
+              have.add(id);
+              if (row.deleted) { (S._del[coll] = S._del[coll] || []).push(row); }
+              else S[coll].push(row);
+            });
+            doneRows += (r.rows || []).length;
+            LOADPCT = Math.min(99, Math.floor(doneRows * 100 / total));
+            setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%');
+            after = +r.next || after;
+            if (r.done) break;
+            await sleep(0);   /* نسيب المتصفح يتنفس بين الدفعات — مفيش تجميد */
+          }
+          DEFERRED.delete(coll); SEEN[coll] = 1;
+          safeRender();
+          await sleep(0);
+        }
+        if (gen !== GEN) return;
+        LOADING = false; LOADPCT = 100;
+        okBar(); safeRender();
+        pull(true);   /* دلتا من مؤشر الإقلاع: أي تغيير حصل أثناء التحميل يوصل */
+      } catch (e) {
+        if (gen !== GEN) return;
+        LOADING = false;
+        setBar('bad', 'تحميل باقي البيانات وقف — الشاشات الأساسية شغالة، اعمل تحديث للصفحة عشان يكمل');
+      }
+    })();
+    return LOADP;
+  }
+
   /* مسح حالة الجلسة من الذاكرة: بيانات وأساسات وصلاحيات ومؤشر — المستخدم الجاي يبدأ من السيرفر نضيف */
   function resetSessionState() {
-    S = null; BASE = new Map(); SBASE = new Map(); SEEN = {}; VER = 0;
+    S = null; BASE = new Map(); SBASE = new Map(); SEEN = {}; VER = 0; DEFERRED = new Set(); LOADING = false; LOADP = null; LOADPCT = 0;
     SEQ = null; EPOCH = null; SIG = null; WRITABLE = undefined; frozen = null;
     MB = { cfg: 'null', govs: 'null', ids: 'null' };
     pullFailN = 0; pollFailN = 0; nextPollAt = 0; nextPullAt = 0;
@@ -1090,8 +1153,10 @@
       });
     },
 
+    loading: function () { return LOADING; },
     loadState: async function () {
-      GEN++;   /* تحميل كامل جديد بيبطل أي سحب لسه طاير من قبل */
+      var myGen = ++GEN;   /* تحميل كامل جديد بيبطل أي سحب لسه طاير من قبل */
+      setBar('work', 'بيفتح البرنامج…');
       var r = await req('/api/bootstrap', { timeout: 180000 });
       VER = +r.version || 0;
       setCursor(r);
@@ -1106,6 +1171,11 @@
       BASE = new Map(); SBASE = new Map(); SEEN = {};
       setBase(S || {});
       if (!S) { S = (typeof emptyState === 'function') ? emptyState() : {}; flush(50); }
+      /* المجموعات الثقيلة: فاضية دلوقتي وبتتملى دفعات في الخلفية بعد ما الشاشة تفتح */
+      var deferred = Array.isArray(r.deferred) ? r.deferred : [];
+      DEFERRED = new Set(deferred.map(function (d) { return d.coll; }));
+      deferred.forEach(function (d) { if (!Array.isArray(S[d.coll])) S[d.coll] = []; delete SEEN[d.coll]; });
+      if (deferred.length) startDeferredLoad(deferred, myGen);
       if (!localStorage.getItem(DEVK)) {
         try { var d = await req('/api/device', { method: 'POST' }); localStorage.setItem(DEVK, String(d.slot)); } catch (e) {}
       }

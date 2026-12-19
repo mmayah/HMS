@@ -108,6 +108,7 @@ exit /b 1
 
 :mklog
 if not exist "%APP%logs" mkdir "%APP%logs" 2>nul
+if not exist "%APP%data" mkdir "%APP%data" 2>nul
 rem Safe dated log name from PowerShell. Never rewrite the folder path:
 rem spaces in the folder name are normal and every path here is quoted.
 set "LOG=%APP%logs\server.log"
@@ -118,19 +119,43 @@ if exist "%DATEFILE%" set /p LOGDATE=<"%DATEFILE%"
 del "%DATEFILE%" >nul 2>nul
 if defined LOGDATE set "LOG=%APP%logs\server-%LOGDATE%.log"
 
+rem ---------- First run: offer boot autostart (one UAC approval) ----------
+if not exist "%APP%data\autostart-asked.txt" (
+  echo.
+  echo   First run: enable autostart so the server starts with Windows,
+  echo   hidden in the background, even before anyone logs in?
+  echo   Windows will ask for administrator approval once.
+  set "ANS="
+  set /p ANS=  Enable autostart now? [Y/N]:
+  echo asked> "%APP%data\autostart-asked.txt"
+  if /i "%ANS%"=="Y" "%NODE%" "%APP%install-autostart.js"
+  if /i "%ANS%"=="YES" "%NODE%" "%APP%install-autostart.js"
+)
+
+rem ---------- Launch hidden in background, then close this window ----------
+rem The black console is NOT what keeps the server alive: a hidden
+rem supervisor (run-hidden.vbs) runs it detached and restarts it on crash.
+rem Closing this window or the browser does not stop the server.
 echo.
-echo   El Nahas server starting...
+echo   El Nahas server starting in the background...
 echo   Folder : %APP%
 echo   Engine : %NODE% (v%NODEVER%)
 echo   Log    : %LOG%
-echo.
-
-rem Test the log first: if redirection fails, run visible instead of dying silently.
 >>"%LOG%" echo === start === 2>nul
 if errorlevel 1 goto runvisible
-"%NODE%" "%ENTRY%" %* >> "%LOG%" 2>&1
-set "RC=%ERRORLEVEL%"
-goto afterrun
+start "" /min wscript.exe "%APP%run-hidden.vbs" "%NODE%" "%ENTRY%" "%LOG%" %*
+rem Give it a moment to pick its port and open the browser itself.
+timeout /t 4 /nobreak >nul
+echo.
+echo   Server is running in the background. This window will close now.
+echo   Closing windows does NOT stop the server.
+if exist "%APP%server-url.txt" (
+  set /p URL=<"%APP%server-url.txt"
+  echo   Address: %URL%
+)
+echo   To stop it on purpose, run stop.cmd. To restart, run restart.cmd.
+timeout /t 3 /nobreak >nul
+exit /b 0
 
 :runvisible
 echo.
@@ -143,23 +168,6 @@ echo.
 echo ================================================================
 echo  El Nahas server stopped.  Exit code: %RC%
 echo  Folder : %APP%
-echo ================================================================
-echo.
-pause
-exit /b %RC%
-
-:afterrun
-rem Show the last 20 log lines so the reason is visible in this window.
-if exist "%LOG%" (
-  set "NH_LOG=%LOG%"
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath $env:NH_LOG -Tail 20"
-)
-echo.
-echo ================================================================
-echo  El Nahas server stopped.  Exit code: %RC%
-echo  Folder : %APP%
-echo  Log    : %LOG%
-echo  If that was not on purpose, send this log file.
 echo ================================================================
 echo.
 pause
