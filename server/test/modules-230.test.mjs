@@ -105,7 +105,7 @@ ok('enabled: data returns', !offCtx.offColls({ bloodbank: 1, cssd: 1, transport:
 ok('disabled again: withheld, not deleted', offCtx.offColls({ bloodbank: 0 }).has('bloodUnits'));
 ok('demo seed enables + examples', seed.includes("['bloodbank','cssd','transport']") && seed.includes('BB-101')
   && seed.includes('CSSD-01') && seed.includes('_seedDepts(D.state)'));
-ok('version 231', app.includes("APP_VER='0.36.232'"));
+ok('version 231', app.includes("APP_VER='0.36.233'"));
 
 console.log(`modules-230: ${pass} pass, ${fail} fail`);
 assert.equal(fail, 0);

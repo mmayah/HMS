@@ -300,7 +300,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   });
   w.NH._test.setCtx(ctxFrom(R0, null));
   await w.NH.refresh();
-  ok(urls.length === 1 && urls[0] === '/api/state?since=100&epoch=e1&sig=sig100', 'طلب delta بالمؤشر', urls.join(','));
+  ok(urls.length === 1 && urls[0] === '/api/state?since=100&epoch=e1&sig=sig100&lazy=1', 'طلب delta بالمؤشر', urls.join(','));
   const c = w.NH._test.getCtx();
   ok(c.SEQ === 101 && c.S.patients[0].name === 'أحمد علي', 'الـdelta اتطبق والمؤشر اتحرك');
 }
@@ -340,7 +340,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   w.NH._test.setCtx(ctx);
   w.NH.save(ctx.S);
   await sleep(500);
-  ok(urls[0] === '/api/save' && urls[1] === '/api/state?since=100&epoch=e1&sig=sig100',
+  ok(urls[0] === '/api/save' && urls[1] === '/api/state?since=100&epoch=e1&sig=sig100&lazy=1',
     'بعد الحفظ سحب delta من المؤشر القديم (الحفظ ما قدّمهوش)', urls.join(','));
   ok(w.NH._test.getCtx().SEQ === 101, 'المؤشر من رد السحب مش من رد الحفظ');
 }
