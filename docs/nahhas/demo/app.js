@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.228';
+const APP_VER='0.36.229';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -269,7 +269,11 @@ const save=s=>{
  return true};
 
 /* ===== مساعدات البيانات ===== */
-const pat=(s,id)=>s.patients.find(p=>p.id===+id);
+/* 0.36.229: فهرس مرضى — بحث خطي لكل فاتورة كان بيجمّد الصفحة على بيانات الحمل */
+let _patIdx=null,_patIdxLen=-1,_patIdxRef=null;
+const pat=(s,id)=>{const ps=s.patients||[];
+ if(_patIdxRef!==ps||_patIdxLen!==ps.length){_patIdx=new Map();for(const p of ps)_patIdx.set(+p.id,p);_patIdxRef=ps;_patIdxLen=ps.length}
+ return _patIdx.get(+id)};
 const clinicName=(s,id)=>{const c=(s.clinics||[]).find(x=>x.id===+id);return c?c.name:''};
 const docName=(s,id)=>{const d=(s.doctors||[]).find(x=>x.id===+id);return d?d.name:''};
 const invSub=o=>r2((o.items||[]).reduce((t,i)=>t+(+i.price||0)*(+i.qty||0),0));
@@ -947,6 +951,11 @@ function realUser(){const s=session();
  const us=usersStore();
  const u=us.users.find(x=>x.u===s.u);
  if(!u||u.disabled){clearSession();sessLockSilent();return null}
+ /* 0.36.229: حساب مدير قديم بصلاحيات مخصصة ضيقة ما يقفلش على صاحبه —
+    المدير والمطور صلاحياتهم كاملة بحكم الدور، مهما كان المخزن */
+ if(u.role==='admin'||u.role==='dev'||u.role==='manager'){
+   u.perm={pages:PAGE_DEF.map(x=>x[0]).filter(k=>u.role==='dev'||k!=='devset'),
+           acts:(typeof ACT_DEF!=='undefined'?ACT_DEF.map(x=>x[0]):(u.perm&&u.perm.acts)||[])}}
  return u}
 /* 0.36.223: معاينة الأدوار لحساب GAMA بس — من غير خروج ولا كلمات سر.
    الجلسة الحقيقية ما بتتغيرش (السيرفر شايف gama زي ما هو)، والواجهة بس
@@ -970,7 +979,7 @@ function curUser(){const ru=realUser();if(!ru)return null;
  try{const st=store();docId=+(((st.doctors||[])[0]||{}).id)||0;empId=+(((st.employees||[]).find(e=>!e.deleted)||{}).id)||0}catch(e){}
  return {u:'preview-'+pr,name:'معاينة: '+t.label,role:pr,docId:docId,empId:empId,disabled:false,
   perm:{pages:(t.pages||[]).slice(),acts:(t.acts||[]).slice()}}}
-const isAdmin=()=>{const u=curUser();return !!(u&&(u.role==='admin'||u.role==='dev'))};   /* 0.36.100: المطور أعلى صلاحية */
+const isAdmin=()=>{const u=curUser();return !!(u&&(u.role==='admin'||u.role==='dev'||u.role==='manager'))};   /* 0.36.100: المطور أعلى صلاحية */
 /* HMS: النسخ الاحتياطي والاسترجاع للمدير فقط — حارس واحد لكل أزراره */
 function bkGuard(){if(isAdmin())return true;
  try{warn('النسخ الاحتياطي والاسترجاع للمدير فقط','النسخة الاحتياطية')}catch(e){}
@@ -1041,12 +1050,13 @@ function canPage(p){const u=curUser();if(!u)return false;
     قفل وحدة اختيارية بيخفيها عن الموظفين بس، مش عن المدير/المطور اللي بيفتحوها ويقفلوها.
     الاستثناء الوحيد: صفحة GAMA للمطور بس. */
  if(p==='devset')return u.role==='dev';
+ /* 0.36.229: دور المدير/المطور بيكسب دايمًا على أي صلاحيات قديمة مخزنة ضيقة */
+ if(u.role==='admin'||u.role==='dev'||u.role==='manager')return true;
  if(typeof FEAT_PAGES!=='undefined'&&FEAT_PAGES.includes(p))return featCanPage(p);
- if(u.role==='admin'||u.role==='dev')return true;
  if(!modPageOn(p))return false;
  const par=PAGE_PARENT[p];if(par&&!modPageOn(par))return false;
  return (u.perm.pages||[]).includes(p)}
-function canAct(a){const u=curUser();if(!u)return false;if(u.role==='admin'||u.role==='dev')return true;return (u.perm.acts||[]).includes(a)}
+function canAct(a){const u=curUser();if(!u)return false;if(u.role==='admin'||u.role==='dev'||u.role==='manager')return true;return (u.perm.acts||[]).includes(a)}
 /* 0.36.224: مين عمل إيه — ختم السيرفر (createdBy/updatedBy + الاسم والدور) */
 function actorName(u,name,role){const n=name||u||'';if(!n)return '';const rl=(ROLES[role]&&ROLES[role].label)||(role==='admin'?'مدير المستشفى':role==='dev'?'GAMA':'');return n+(rl?' ('+rl+')':'')}
 function actorLine(r){if(!r)return '';const c=actorName(r.createdBy,r.createdByName,r.createdByRole),u=actorName(r.updatedBy,r.updatedByName,r.updatedByRole);
@@ -1221,6 +1231,14 @@ function VPermsPrint(){if(!isAdmin())return '<div class=panel><p class=hint>مص
    note:'المستخدمون: '+us.map(u=>u.u+' ('+(u.role==='admin'?'مدير':(ROLES[u.role]?ROLES[u.role].label:'موظف'))+')').join(' — '),
    signs:['مدير المستشفى','مسؤول النظام']})
  +PRINT.bar('perms')}
+window.permsRefreshDefaults=async()=>{
+ if(!isAdmin())return toast('للمدير بس');
+ if(!(await ask('هيتحدث كل حساب لصلاحيات دوره الافتراضية الحالية (المدير والمطور كاملين دايمًا). الصلاحيات المخصصة الفردية هتتلغي.','تحديث الصلاحيات؟','حدّث')))return;
+ const us=usersStore();
+ us.users.forEach(u=>{const t=ROLES[u.role];
+   if(u.role==='admin'||u.role==='dev'||u.role==='manager')u.perm={pages:PAGE_DEF.map(x=>x[0]).filter(k=>u.role==='dev'||k!=='devset'),acts:ACT_DEF.map(x=>x[0])};
+   else if(t)u.perm={pages:(t.pages||[]).slice(),acts:(t.acts||[]).slice()}});
+ saveUsers(us);AUD('edit','صلاحيات',0,'تحديث صلاحيات كل الأدوار للافتراضي');save(store());render();toast('اتحدثت الصلاحيات ✅')};
 function VUsers(){const us=usersStore();
  /* 0.36.124: قايمة المستخدمين وصلاحياتهم للمدير بس */
  if(!isAdmin())return '<div class=panel><p class=hint>شاشة المستخدمين والصلاحيات للمدير بس.</p></div>';
@@ -1232,7 +1250,8 @@ function VUsers(){const us=usersStore();
   +((u.role==='admin'||u.role==='dev')?'كل الصلاحيات':(u.perm.pages.length+' صفحة'))+'</small></span>'
   +'<button class="add sm" onclick="go(\'user-'+encodeURIComponent(u.u)+'\')">تعديل</button></div>').join('');
  h+='<div class=fbtns><button class="add sm" onclick="go(\'user-new\')">➕ مستخدم جديد</button>'
-  +'<button class="add sm grey" onclick="go(\'perms\')">🔐 مصفوفة الصلاحيات</button></div></div>';
+  +'<button class="add sm grey" onclick="go(\'perms\')">🔐 مصفوفة الصلاحيات</button>'
+  +'<button class="add sm grey" onclick="permsRefreshDefaults()">↻ تحديث صلاحيات كل الأدوار للافتراضي</button></div></div>';
  h+='<h3>الأدوار وصلاحياتها</h3><div class=panel><p class=hint>دي الأدوار الجاهزة — تختار الدور للمستخدم فيتعين له الصلاحيات دي، وتقدر تعدّلها بعدين من مصفوفة الصلاحيات.</p>'
   +Object.entries(ROLES).map(([k,v])=>{
     if(k==='admin'||k==='dev'||k==='user')return '';
@@ -6692,7 +6711,7 @@ window.soapPrint=id=>{const s=store(),n=(s.soap||[]).find(x=>+x.id===+id);if(!n)
   +'\n<scr'+'ipt>window.onload=function(){window.print()}</scr'+'ipt></body></html>');
  w.document.close()};
 /* ===== 0.36.5: دليل الشاشة (؟) ===== */
-/* ===== 0.36.228: رحلة المريض · تنبيهات ذكية · واتساب · مسح الأسورة · تسليم وردية · إعادة طلب · مساعدة ===== */
+/* ===== 0.36.229: رحلة المريض · تنبيهات ذكية · واتساب · مسح الأسورة · تسليم وردية · إعادة طلب · مساعدة ===== */
 const FEAT_PAGES=['journey','alerts','wacenter','scan','shiftclose','reorder','helpcenter'];
 const FEAT_ROLE_PAGES={reception:['journey','wacenter','scan','shiftclose','helpcenter'],cashier:['journey','wacenter','scan','shiftclose','helpcenter'],fin:['alerts','journey','reorder','helpcenter'],accEmp:['journey','wacenter','shiftclose','helpcenter'],nurse:['journey','scan','shiftclose','helpcenter'],nurseMgr:['journey','alerts','scan','shiftclose','helpcenter'],doctor:['journey','scan','helpcenter'],pharm:['journey','scan','reorder','helpcenter'],lab:['journey','scan','wacenter','helpcenter'],rad:['journey','scan','wacenter','helpcenter'],ops:['journey','alerts','shiftclose','helpcenter'],purch:['reorder','alerts','helpcenter'],hr:['alerts','helpcenter'],quality:['alerts','journey','helpcenter'],maintMgr:['alerts','helpcenter']};
 function featCanPage(p){const u=curUser();if(!u)return false;if(u.role==='admin'||u.role==='dev')return true;
@@ -9150,7 +9169,7 @@ function helpFabScroll(){
  }catch(e){}
 }
 function render(){
- try{applyBrand()}catch(e){}applyUI();try{const _s0=store();const _c1=orSeed(_s0);const _c2=ordMigrate(_s0)>0;const _c3=radSeed(_s0)>0;if(_c1||_c2||_c3)save(_s0)}catch(e){}try{setTimeout(helpFabScroll,0)}catch(e){}
+ try{applyBrand()}catch(e){}applyUI();try{if(!window.__seeded){window.__seeded=1;const _s0=store();const _c1=orSeed(_s0);const _c2=ordMigrate(_s0)>0;const _c3=radSeed(_s0)>0;if(_c1||_c2||_c3)save(_s0)}}catch(e){}try{setTimeout(helpFabScroll,0)}catch(e){}
  try{sessionStorage.removeItem('hms.rl')}catch(e){}
  try{const hh='#'+encodeURIComponent(route);if(!nhPop&&location.hash!==hh)history.replaceState({nh:route},'',hh)}catch(e){}
  const u=curUser();if(!u)return;
@@ -9167,7 +9186,10 @@ function render(){
  /* 0.36.29: شريط أحمر ظاهر لو فيه أي قيد مرفوض */
  try{const _lnow=Date.now();
   const _sig=(function(){try{const z=store();return [ (z.jrnl||[]).length,(z.invoices||[]).length,(z.pays||[]).length,(z.expenses||[]).length,(z.moves||[]).length,(z.counts||[]).length,(z.pettyTx||[]).length ].join(':')}catch(e){return 'x'}})();
-  if(!window.__ledchk||window.__ledsig!==_sig||_lnow-window.__ledchk>30000){window.__ledchk=_lnow;window.__ledsig=_sig;try{ledger(store())}catch(e){}}
+  const _loading=!!(window.NH&&NH.loading&&NH.loading());
+  if(!_loading&&(!window.__ledchk||_lnow-window.__ledchk>30000)&&window.__ledsig!==_sig&&!window.__ledpend){
+   window.__ledpend=1;const _run=()=>{window.__ledpend=0;window.__ledchk=Date.now();window.__ledsig=_sig;try{ledger(store());render()}catch(e){}};
+   if(window.requestIdleCallback)requestIdleCallback(_run,{timeout:2000});else setTimeout(_run,50)}
   let lb=document.getElementById('nh-ledbad');
   if(!lb){lb=document.createElement('div');lb.id='nh-ledbad';document.body.appendChild(lb)}
   if((NHLEDGER_BAD||[]).length){lb.innerHTML='<div class="panel" style="border-color:#c00;background:#fff5f5;margin:6px"><b style="color:#c00">تنبيه محاسبي: '
@@ -18564,7 +18586,7 @@ window.bkKeyPrint=()=>{
  accPrint(html,'مفتاح الاسترجاع');
 };
 setTimeout(()=>{try{loadBkKey()}catch(e){}},60);
-/* 0.36.228: GAMA SOLUTIONS = مركز تحكم كامل — كل الإعدادات هنا، مفيش إعداد مستخبي براها */
+/* 0.36.229: GAMA SOLUTIONS = مركز تحكم كامل — كل الإعدادات هنا، مفيش إعداد مستخبي براها */
 const GAMA_SECTIONS=[
  ['devices','🖥 الأجهزة واعتمادها','الأجهزة المتصلة والحد الأقصى'],
  ['users','👥 المستخدمون والصلاحيات','المستخدمين'],
