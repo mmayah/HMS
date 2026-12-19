@@ -193,6 +193,21 @@
     users.push(_demoDoctor());
     return true;
   }
+  /* HMS chat: حسابات الديمو المخزنة صلاحياتها مقصوصة من غير شات —
+     الشات الداخلي لكل الأدوار، فبنضيف الصفحة والفعل في البذرة بس */
+  function _ensureDemoChat(users) {
+    if (!Array.isArray(users)) return false;
+    var changed = false;
+    users.forEach(function (u) {
+      if (!u || u.role === 'dev' || u.role === 'admin') return;
+      u.perm = u.perm || { pages: [], acts: [] };
+      u.perm.pages = Array.isArray(u.perm.pages) ? u.perm.pages : [];
+      u.perm.acts = Array.isArray(u.perm.acts) ? u.perm.acts : [];
+      if (u.perm.pages.indexOf('chat') < 0) { u.perm.pages.push('chat'); changed = true; }
+      if (u.perm.acts.indexOf('chatUse') < 0) { u.perm.acts.push('chatUse'); changed = true; }
+    });
+    return changed;
+  }
   /* HMS: دمج الطبيب في المستخدمين المخزنين (زائر راجع) + تجديد الجلسة.
      انتهاء الجلسة (خمول 30د/مطلق 12س) كان بيطرد زائر الديمو الراجع لشاشة
      الدخول؛ في الديمو بنجدّد t/last مع الحفاظ على المستخدم، والدخول
@@ -202,9 +217,9 @@
     var changed = false;
     try {
       var us = JSON.parse(localStorage.getItem(UK) || 'null');
-      if (us && Array.isArray(us.users) && us.users.length && _ensureDemoDoctor(us.users)) {
-        localStorage.setItem(UK, JSON.stringify(us));
-        changed = true;
+      if (us && Array.isArray(us.users) && us.users.length) {
+        var c1 = _ensureDemoDoctor(us.users), c2 = _ensureDemoChat(us.users);
+        if (c1 || c2) { localStorage.setItem(UK, JSON.stringify(us)); changed = true; }
       }
     } catch (e) {}
     try {
@@ -692,9 +707,42 @@
     } catch (e) {}
     return st;
   }
-  if (Array.isArray(D.users)) _ensureDemoDoctor(D.users);
+  /* HMS chat: أمثلة شات ظاهرة — جروب المستشفى + قسم + محادثة خاصة،
+     بأسماء موظفين مربوطين بحسابات الديمو عشان الهوية تتاخد من الدخول */
+  function _seedChat(st) {
+    try {
+      var emps = st.employees || [];
+      var byName = function (frag) { return emps.filter(function (e) { return String(e.name || '').indexOf(frag) >= 0; })[0]; };
+      var mgr = byName('محمد النحاس'), rec = byName('هدى مصطفى'), nur = byName('سارة عبد');
+      if (!mgr || !rec || !nur) return;
+      st.chatGroups = Array.isArray(st.chatGroups) ? st.chatGroups : [];
+      st.msgs = Array.isArray(st.msgs) ? st.msgs : [];
+      var allG = st.chatGroups.filter(function (g) { return g.kind === 'all' && !g.deleted; })[0];
+      if (!allG) { allG = { id: 1000001, name: 'كل المستشفى', kind: 'all', members: [], by: 'النظام', created: refDate }; st.chatGroups.push(allG); }
+      allG.name = 'كل المستشفى';
+      var deptG = st.chatGroups.filter(function (g) { return g.kind === 'dept' && /تمريض/.test(g.name); })[0];
+      if (!deptG) { deptG = { id: 1000010, name: 'التمريض', kind: 'dept', dept: 'التمريض', members: [], by: 'النظام', created: refDate }; st.chatGroups.push(deptG); }
+      if (st.msgs.some(function (m) { return m.seedChat; })) return;
+      var mid = Math.max.apply(null, [1000000].concat(st.msgs.map(function (m) { return +m.id || 0; })));
+      var base = Date.parse((refDate || '2026-12-19') + 'T12:00:00');
+      var add = function (thr, from, text, mins, readBy) {
+        st.msgs.push({ id: ++mid, thr: thr, from: from.id, fromName: from.name, text: text,
+          at: new Date(base - mins * 60000).toTimeString().slice(0, 5), ts: base - mins * 60000,
+          kind: 'msg', readBy: readBy || [from.id], seedChat: 1 });
+      };
+      add('g:' + allG.id, mgr, 'صباح الخير يا جماعة — اجتماع الورديات الساعة ٢ في قاعة الاجتماعات.', 180, [mgr.id, rec.id, nur.id]);
+      add('g:' + allG.id, rec, 'تمام يا فندم، الاستقبال جاهز وقائمة العيادات اتحدثت.', 165, [rec.id, mgr.id]);
+      add('g:' + deptG.id, nur, 'تسليم الوردية: حالة غرفة ٣٠٢ مستقرة والعلامات اتسجلت.', 90, [nur.id]);
+      var dm = 'd:' + [nur.id, rec.id].sort(function (a, b) { return String(a).localeCompare(String(b)); })
+        .map(encodeURIComponent).join('~');
+      add(dm, rec, 'أستاذة سارة، مريض العيادة اللي اتحول للداخلي وصل عندكم؟', 45, [rec.id, nur.id]);
+      add(dm, nur, 'وصل وتم تسكينه، شكرًا يا أستاذة هدى.', 40, [nur.id]);
+    } catch (e) {}
+  }
+  if (Array.isArray(D.users)) { _ensureDemoDoctor(D.users); _ensureDemoChat(D.users); }
   if (D.state) _hmsClean(D.state);
   if (D.state) _slimDemo(D.state);
+  if (D.state) _seedChat(D.state);
   if (refDate && D.state) _freshPats(D.state);
   /* تهيئة الذاكرة الفورية قبل إقلاع التطبيق */
   [UK, SK, 'hms.demo', 'hms.demo.ver'].forEach(function (k) {

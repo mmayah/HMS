@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.209';
+const APP_VER='0.36.210';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -1194,6 +1194,10 @@ function VUser(key){if(!isAdmin())return '<p class=hint>ليست لديك صلا
  +'<label>الاسم<input name=name value="'+esc(u.name||'')+'" placeholder="اسم الموظف" required></label>'
  +'<label>اسم المستخدم<input name=u value="'+esc(u.u)+'" dir=ltr required'+dis+'></label>'
  +'<label>'+(isNew?'كلمة السر':'كلمة سر جديدة (اتركها فارغة إن لم ترغب في تغييرها)')+'<input name=p type=password dir=ltr autocomplete=new-password'+(isNew?' required':'')+'></label>';
+ /* HMS: ربط الحساب بسجل الموظف — هوية الشات بتتاخد منه تلقائيًا */
+ h+='<label>سجل الموظف المرتبط (للشات)<select name=empId><option value=0>— غير مربوط —</option>'
+  +((store().employees||[]).filter(e=>!e.deleted).map(e=>'<option value="'+e.id+'"'+(+u.empId===+e.id?' selected':'')+'>'+esc(e.name)+(e.job?' — '+esc(e.job):'')+(e.active===false?' (موقوف)':'')+'</option>').join(''))
+  +'</select></label>';
  if(!isNew&&u.role==='admin')h+='<p class=hint>هذا حساب المدير — يرى كل شيء ويضيف المستخدمين.</p>';
  else{
   h+='<label>الوظيفة<select name=role onchange="rolePre(this.value)">'+Object.entries(ROLES).filter(([k])=>k!=='dev'||isDevU()).map(([k,v])=>'<option value="'+k+'" '+(u.role===k?'selected':'')+'>'+v.label+'</option>').join('')+'</select></label>';
@@ -1238,6 +1242,7 @@ window.userSave=async(ev,key)=>{ev.preventDefault();if(!isAdmin())return warn('�
  if(u&&u.role==='dev'&&!isDevU())return warn('حساب المطور مايتعدلش من هنا','ليست لديك صلاحية');   /* 0.36.105 */
  if(!u){const salt=rnd(16);u={u:un,name:name||un,role:'user',salt,hash:await pbk(pw,salt),disabled:false,perm:{pages:[],acts:[]},created:Date.now()};us.users.push(u)}
  u.name=name||u.u;
+ if(f.empId!=null)u.empId=+f.empId||0;   /* HMS: ربط الموظف لهوية الشات — للكل بما فيهم المدير */
  if(pw){if(pw.length<8)return warn('كلمة السر 8 حروف/أرقام على الأقل (زي حساب المطور)','كلمة السر');u.salt=rnd(16);u.hash=await pbk(pw,u.salt)}
  if(u.role!=='admin'){
   u.role=String(f.role||'user');if(u.role==='dev'&&!isDevU())return warn('دور المطور لا يُمنح من هنا','ليست لديك صلاحية');
@@ -8593,7 +8598,7 @@ function VAttMobile(){const s=store(),c=attCfg(s),emps=(s.employees||[]).filter(
  let h='<div class=crumb><a href="#" onclick="go(\'att\');return false">← الحضور والانصراف</a></div>';
  h+='<div class=sec><h3>📱 بصمة من الموبايل</h3>';
  if(!c.mobile&&!c.qr)return h+'<div class=warnbox>قناة الموبايل مقفولة من الإعدادات.</div></div>';
- h+='<p class=hint>اختر اسمك، واكتب رقمك السري'+(c.qr?'، واكتب كود الباب الذي على باب القسم':'')+'، واضغط «بصمة». أول بصمة في اليوم = حضور، وآخر بصمة = انصراف.</p>';
+ h+='<p class=hint>دوّر على اسمك، واكتب رقمك السري'+(c.qr?'، واكتب كود الباب الذي على باب القسم':'')+'، واضغط «بصمة». أول بصمة في اليوم = حضور، وآخر بصمة = انصراف.</p>';
  h+='<form class=fcard onsubmit="attMobilePunch(event)">'
   +'<label>الموظف<select name=emp required><option value="">— اختار —</option>'+emps.map(e=>'<option value="'+e.id+'">'+esc(e.name)+'</option>').join('')+'</select></label>'
   +'<label>الرقم السري (٤ أرقام)<input name=pin type=password inputmode=numeric maxlength=8 autocomplete=off></label>'
@@ -9019,10 +9024,9 @@ function render(){
  else if(route==='custody-new')h=VCustodyNew();
  else if(route.startsWith('custody-'))h=VCustodyOne(+route.slice(8));
  else if(route==='chat')h=VChats();
- else if(route==='chat-me')h=VChatPickMe(store());
  else if(route==='chat-new')h=VChatNew();
  else if(route==='chatg-new')h=VChatGroupForm();
- else if(route.startsWith('chat-'))h=VChat(decodeURIComponent(route.slice(5)));
+ else if(route.startsWith('chat-'))h=VChat(route.slice(5));
  else if(route==='instrs')h=VInstrs();
  else if(route==='instr-new')h=VInstrForm();
  else if(route.startsWith('instr-'))h=VInstr(+route.slice(6));
@@ -15954,210 +15958,454 @@ window.printCustodyReport=()=>accPrint(custodyReportHTML(),'تقرير العه�
 window.onCloudState=()=>{if(curUser())render()};
 
 
-/* ================= 0.9.0 — الشات والتعليمات ================= */
+/* ================= الشات والتعليمات — هوية تلقائية من تسجيل الدخول ================= */
 /* نموذج البيانات (نفسه في النسختين):
-   chatGroups: {id,name,kind:'all'|'dept'|'custom',members:[empId],by,created,updated_at,deleted}
-   msgs:       {id,thr,from,fromName,text,at,ts,kind:'msg'|'instr',instr,readBy:[empId],updated_at,deleted}
+   chatGroups: {id,name,kind:'all'|'dept'|'custom',members:[هوية],by,byName,created,updated_at,deleted}
+   msgs:       {id,thr,from,fromName,fromSub,text,at,ts,kind:'msg'|'instr',instr,readBy:[هوية],updated_at,deleted}
    instrs:     {id,no,text,toKind:'all'|'group',groupId,by,byName,at,ts,dueH,acked:[{e,at}],nudgedAt,escalatedAt,parent,updated_at,deleted}
-   thr: 'd:<a>-<b>' محادثة فردية | 'g:<groupId>' مجموعة | 'i:all' قناة التعليمات العامة */
+   الهوية: رقم الموظف (number) لو الحساب مربوط بموظف (empId أو مطابقة اسم أو
+   docId→طبيب→موظف)، وإلا 'u:<username>'. المقارنة دايمًا بـ String().
+   thr: 'd:<encA>~<encB>' محادثة فردية (مرتبة بمقارنة String، enc=encodeURIComponent)
+        وبيتقري الشكل القديم 'd:<a>-<b>' | 'g:<groupId>' مجموعة.
+   مفيش اختيار اسم يدوي: اللي داخل بحسابه هو اللي بيتكلم، والهوية بتتبدل
+   تلقائيًا مع الخروج والدخول بحساب تاني. */
 
-const CHAT_ME='hms.chatme';
-/* HMS: هوية الشات مربوطة باسم المستخدم {u,emp} — قيمة قديمة أو بتاعة مستخدم
-   تاني بتتجاهل ويتعاد الاختيار (بالاسم أو من شاشة «مين انت؟») */
-function chatMe(s){s=s||store();
- const u=curUser()||{};
- let raw=null;try{raw=JSON.parse(localStorage.getItem(CHAT_ME)||'null')}catch(e){}
- if(raw&&typeof raw==='object'&&raw.u&&raw.u===u.u&&+raw.emp){
-  const e=(s.employees||[]).find(x=>+x.id===+raw.emp&&x.active!==false);
-  if(e)return +e.id}
- const nm=String(u.name||'').trim();
- const byName=nm?(s.employees||[]).find(x=>x.active!==false&&String(x.name||'').trim()===nm):null;
- return byName?+byName.id:0}
-window.chatSetMe=id=>{localStorage.setItem(CHAT_ME,JSON.stringify({u:(curUser()||{}).u||'',emp:+id||0}));toast('تم التسجيل اسمك في الشات');render()};
-function chatEmp(s,id){return (s.employees||[]).find(e=>+e.id===+id)||null}
-function chatEmpName(s,id){const e=chatEmp(s,id);return e?e.name:('#'+id)}
-function chatThrD(a,b){a=+a;b=+b;return 'd:'+Math.min(a,b)+'-'+Math.max(a,b)}
+/* تطبيع الاسم للمطابقة: شيل لاحقة « — الدور» وبادئة أ./د./م. ووحّد المسافات */
+function chatNormName(n){let x=String(n||'').trim().replace(/\s+/g,' ');
+ x=x.replace(/\s*[—–]\s*.*$/,'').trim();
+ x=x.replace(/^(أ\.|د\.|م\.|الأستاذة?|الدكتورة?|المهندسة?|أستاذة?|دكتورة?|مهندسة?)\s*/,'');
+ return x.replace(/\s+/g,' ').trim()}
+/* اسم العرض: من غير لاحقة الدور، بالبادئة زي ما هي */
+function chatDispName(n){return String(n||'').trim().replace(/\s*[—–]\s*.*$/,'').trim()}
+function chatRoleLabel(u){if(!u)return '';if(u.role==='admin')return 'مدير المستشفى';
+ return (typeof ROLES!=='undefined'&&ROLES[u.role])?ROLES[u.role].label:(u.role||'')}
+function chatIdNorm(id){if(id==null||id==='')return null;const s=String(id);return /^\d+$/.test(s)?+s:s}
+function chatIdEq(a,b){return a!=null&&b!=null&&String(a)===String(b)}
+function chatIdIn(list,id){return (list||[]).some(x=>chatIdEq(x,id))}
+function chatUsers(){try{return usersStore().users||[]}catch(e){return []}}
+function chatEmp(s,id){return /^\d+$/.test(String(id))?(s.employees||[]).find(e=>+e.id===+id)||null:null}
+function chatEmpByNorm(s){const m={};
+ for(const e of (s.employees||[])){if(e.active===false||e.deleted)continue;
+  const n=chatNormName(e.name);if(n&&!(n in m))m[n]=e}
+ return m}
+/* هوية حساب مستخدم: empId مربوط ← مطابقة اسم مطبّع ← docId→طبيب→موظف ← 'u:<username>' */
+function chatIdentityOf(s,u,byNorm){if(!u||!u.u)return null;
+ if(u.empId){const e=chatEmp(s,u.empId);if(e&&!e.deleted)return +e.id}
+ const map=byNorm||chatEmpByNorm(s);
+ const nm=chatNormName(u.name);
+ if(nm&&map[nm])return +map[nm].id;
+ if(u.docId){const d=(s.doctors||[]).find(x=>+x.id===+u.docId&&!x.deleted);
+  if(d){const dn=chatNormName(d.name);if(dn&&map[dn])return +map[dn].id}}
+ return 'u:'+u.u}
+function chatMe(s){s=s||store();const u=curUser();return u?chatIdentityOf(s,u):null}
+/* دليل الأشخاص: موظفون + حسابات مستخدمين، من غير تكرار (بالهوية) */
+function chatPeople(s){const byNorm=chatEmpByNorm(s),map=new Map(),meU=curUser();
+ for(const e of (s.employees||[])){if(e.active===false||e.deleted)continue;
+  map.set(String(e.id),{id:+e.id,name:e.name,sub:e.job||'',emp:e,user:null})}
+ for(const u of chatUsers()){if(!u||u.disabled)continue;
+  if(u.role==='dev'&&!(meU&&meU.role==='dev'))continue;
+  const id=chatIdentityOf(s,u,byNorm);if(id==null)continue;
+  const k=String(id),rl=chatRoleLabel(u);
+  if(map.has(k)){const p=map.get(k);
+   if(!p.user){p.user=u;if(rl&&p.sub&&p.sub.indexOf(rl)<0)p.sub=p.sub+' · '+rl;else if(!p.sub)p.sub=rl}}
+  else map.set(k,{id:id,name:chatDispName(u.name)||u.u,sub:rl,emp:chatEmp(s,id),user:u})}
+ return Array.from(map.values())}
+function chatPerson(s,id,people){
+ if(id==null||String(id)==='0')return {id:0,name:'النظام',sub:'',emp:null,user:null};
+ const p=(people||chatPeople(s)).find(x=>chatIdEq(x.id,id));if(p)return p;
+ const e=chatEmp(s,id);if(e)return {id:+e.id,name:e.name,sub:e.job||'',emp:e,user:null};
+ if(String(id).indexOf('u:')===0){const u=chatUsers().find(x=>x.u===String(id).slice(2));
+  if(u)return {id:String(id),name:chatDispName(u.name)||u.u,sub:chatRoleLabel(u),emp:null,user:u}}
+ return {id:chatIdNorm(id),name:'#'+id,sub:'',emp:null,user:null}}
+function chatEmpName(s,id){
+ if(id==null||String(id)==='0')return 'النظام';
+ const e=chatEmp(s,id);if(e)return e.name;
+ if(String(id).indexOf('u:')===0){const u=chatUsers().find(x=>x.u===String(id).slice(2));
+  return u?(chatDispName(u.name)||u.u):String(id).slice(2)}
+ return '#'+id}
+function chatInitials(name){const w=chatNormName(name).split(' ').filter(Boolean);
+ if(!w.length)return '؟';return (w[0].charAt(0)+(w[1]?w[1].charAt(0):'')).toUpperCase()}
+
+/* ---------- خيوط المحادثة ---------- */
+function chatEncId(id){return encodeURIComponent(String(id)).replace(/~/g,'%7E').replace(/'/g,'%27')}
+function chatThrD(a,b){const p=[String(a),String(b)].sort();
+ return 'd:'+chatEncId(p[0])+'~'+chatEncId(p[1])}
+function chatParseDM(thr){const t=String(thr||'');if(t.indexOf('d:')!==0)return null;
+ const rest=t.slice(2);
+ if(rest.indexOf('~')>=0){const parts=rest.split('~');if(parts.length!==2)return null;
+  try{return parts.map(x=>chatIdNorm(decodeURIComponent(x)))}catch(e){return null}}
+ const m=rest.match(/^(\d+)-(\d+)$/);if(m)return [+m[1],+m[2]];
+ return null}
+function chatCanonThr(thr){const p=chatParseDM(thr);
+ return p?chatThrD(p[0],p[1]):String(thr||'')}
+function chatSameThr(a,b){return chatCanonThr(a)===chatCanonThr(b)}
 function chatGroupOf(s,id){return (s.chatGroups||[]).find(g=>+g.id===+id&&!g.deleted)||null}
-function chatMembers(s,g){if(!g)return [];const all=(s.employees||[]).filter(e=>e.active!==false).map(e=>+e.id);
- if(g.kind==='all')return all;
- const m=(g.members||[]).map(Number).filter(x=>all.includes(x));
- return m.length?m:(g.kind==='dept'?all.filter(id=>{const e=chatEmp(s,id);return e&&chatDeptMatch(e,g.dept||g.name)}):[])}
+function chatGroupName(g){if(!g)return '';return g.kind==='all'?'كل المستشفى':(g.name||'مجموعة')}
 function chatDeptMatch(e,dept){const j=String((e&&(e.job||e.dept))||''),d=String(dept||'');
  const K={'استقبال':['استقبال'],'تمريض':['تمريض','ممرض'],'معمل':['معمل','أشعة','فني'],'صيدلية':['صيدل'],'حسابات':['حساب','محاسب'],'إدارة':['مدير','إدارة','سكرتير']};
  const k=Object.keys(K).find(x=>d.includes(x));
  if(!k)return j.includes(d);
  return K[k].some(w=>j.includes(w))}
+const CHAT_ROLE_DEPT={reception:'استقبال',nurse:'تمريض',lab:'معمل',radiology:'معمل',
+ pharmacist:'صيدلية',cashier:'حسابات',fin:'حسابات',admin:'إدارة',hr:'إدارة'};
+/* أعضاء مجموعة كهويات: الكل = كل الأشخاص، القسم = بالوظيفة/الدور (أو أعضاء
+   محفوظين لو اتحددوا)، المخصصة = الأعضاء المحفوظين (أرقام أو 'u:x') */
+function chatMembers(s,g,people){if(!g)return [];people=people||chatPeople(s);
+ if(g.kind==='all')return people.map(p=>p.id);
+ const stored=[],seen={};
+ for(const x of (g.members||[])){const id=chatIdNorm(x);
+  if(id==null||String(id)==='0'||seen[String(id)])continue;seen[String(id)]=1;stored.push(id)}
+ if(stored.length)return stored;
+ if(g.kind==='dept'){const dept=g.dept||g.name,out=[];
+  for(const p of people){
+   if((p.emp&&chatDeptMatch(p.emp,dept))||(p.user&&CHAT_ROLE_DEPT[p.user.role]===dept))out.push(p.id)}
+  return out}
+ return stored}
 function _ensureChatSetup(s){
  if(!Array.isArray(s.chatGroups))s.chatGroups=[];
  if(!Array.isArray(s.msgs))s.msgs=[];
  if(!Array.isArray(s.instrs))s.instrs=[];
- if(!s.chatGroups.some(g=>g.kind==='all'&&!g.deleted))
-  s.chatGroups.push({id:nid(s,'chatGroups'),name:'كل الموظفين',kind:'all',members:[],by:'النظام',created:TODAY()});
+ const all=s.chatGroups.find(g=>g.kind==='all'&&!g.deleted);
+ if(!all)s.chatGroups.push({id:nid(s,'chatGroups'),name:'كل المستشفى',kind:'all',members:[],by:'النظام',created:TODAY()});
+ else if(all.name==='كل الموظفين')all.name='كل المستشفى';
  const defs=[['استقبال','dept'],['تمريض','dept'],['معمل','dept'],['صيدلية','dept'],['حسابات','dept'],['إدارة','dept']];
  for(const [nm,kd] of defs)
   if(!s.chatGroups.some(g=>!g.deleted&&String(g.name)===nm))
    s.chatGroups.push({id:nid(s,'chatGroups'),name:nm,kind:kd,dept:nm,members:[],by:'النظام',created:TODAY()});
 }
-function chatArch(){try{const a=JSON.parse(localStorage.getItem('hms.chatarch')||'[]');return Array.isArray(a)?a:[]}catch(e){return []}}
-function chatArchSet(a){localStorage.setItem('hms.chatarch',JSON.stringify(a||[]))}
+/* الأرشفة لكل هوية على الجهاز — تبديل الحساب ما يخبيش محادثات غيره */
+function chatArchRaw(){try{return JSON.parse(localStorage.getItem('hms.chatarch')||'[]')}catch(e){return []}}
+function chatArch(){const raw=chatArchRaw();
+ if(Array.isArray(raw))return raw;
+ const me=chatMe(store());return (raw&&raw.by&&me!=null&&Array.isArray(raw.by[String(me)]))?raw.by[String(me)]:[]}
+function chatArchSet(a){const raw=chatArchRaw(),me=chatMe(store());
+ const by=(raw&&!Array.isArray(raw)&&raw.by)?raw.by:{};
+ if(me!=null)by[String(me)]=a||[];
+ localStorage.setItem('hms.chatarch',JSON.stringify({v:2,by:by}))}
+function chatArchHas(thr,arch){return (arch||chatArch()).some(x=>chatSameThr(x,thr))}
 let _archView=false;
 window.chatArchToggle=()=>{_archView=!_archView;render()};
-window.chatArchAdd=thr=>{const a=chatArch();if(!a.includes(thr))a.push(thr);chatArchSet(a);toast('اتأرشفت المحادثة');go('chat')};
-window.chatArchDel=thr=>{chatArchSet(chatArch().filter(x=>x!==thr));toast('رجعت للقائمة');render()};
-function chatThreads(s,me){
- const out=[];const seen={};
- const allSee=canAct('chatAdmin');
+window.chatArchAdd=thr=>{const c=chatCanonThr(thr);
+ chatArchSet(chatArch().filter(x=>!chatSameThr(x,c)).concat([c]));
+ toast('اتأرشفت المحادثة');go('chat')};
+window.chatArchDel=thr=>{chatArchSet(chatArch().filter(x=>!chatSameThr(x,thr)));
+ toast('رجعت للقائمة');render()};
+function chatThreads(s,me){const people=chatPeople(s),out=[]; /* HMS: رسايل الجروب للأعضاء بس حتى المدير */
  for(const g of (s.chatGroups||[])){if(g.deleted)continue;
-  const mem=chatMembers(s,g);
-  if(g.kind!=='all'&&!allSee&&me&&!mem.includes(+me))continue;
-  out.push({thr:'g:'+g.id,name:g.name,kind:g.kind,members:mem})}
- const mine=(s.msgs||[]).filter(m=>!m.deleted&&String(m.thr||'').startsWith('d:'));
- for(const m of mine){const p=String(m.thr).slice(2).split('-').map(Number);
-  if(me&&!p.includes(+me))continue;
-  const other=p[0]===+me?p[1]:p[0];
-  if(seen[m.thr])continue;seen[m.thr]=1;
-  out.push({thr:m.thr,name:chatEmpName(s,other),kind:'dm',members:p,other})}
+  const mem=chatMembers(s,g,people);
+  if(!chatIdIn(mem,me))continue;
+  out.push({thr:'g:'+g.id,name:chatGroupName(g),kind:g.kind||'custom',members:mem,group:g})}
+ const seen={};
+ for(const m of (s.msgs||[])){if(m.deleted)continue;
+  const p=chatParseDM(m.thr);if(!p||!chatIdIn(p,me))continue;
+  const thr=chatThrD(p[0],p[1]);if(seen[thr])continue;seen[thr]=1;
+  const other=chatIdEq(p[0],me)?p[1]:p[0],person=chatPerson(s,other,people);
+  out.push({thr:thr,name:person.name,sub:person.sub,kind:'dm',members:p,other:other})}
  return out}
-function chatMsgs(s,thr){return (s.msgs||[]).filter(m=>!m.deleted&&m.thr===thr).sort((a,b)=>(a.ts||0)-(b.ts||0))}
-function chatUnread(s,thr,me){if(!me)return 0;
- return chatMsgs(s,thr).filter(m=>+m.from!==+me&&!(m.readBy||[]).map(Number).includes(+me)).length}
+function chatMsgs(s,thr){const p=chatParseDM(thr),canon=p?chatThrD(p[0],p[1]):null;
+ return (s.msgs||[]).filter(m=>!m.deleted&&(canon?chatSameThr(m.thr,canon):m.thr===thr))
+  .sort((a,b)=>((a.ts||0)-(b.ts||0))||((+a.id||0)-(+b.id||0)))}
+function chatUnread(s,thr,me){if(me==null)return 0;
+ return chatMsgs(s,thr).filter(m=>!chatIdEq(m.from,me)&&!chatIdIn(m.readBy,me)).length}
 function chatUnreadAll(s,me){let n=0;for(const t of chatThreads(s,me))n+=chatUnread(s,t.thr,me);return n}
-function chatMarkRead(s,thr,me){if(!me)return;let ch=false;
- for(const m of chatMsgs(s,thr)){const rb=(m.readBy||[]).map(Number);
-  if(+m.from!==+me&&!rb.includes(+me)){m.readBy=rb.concat([+me]);ch=true}}
+function chatMarkRead(s,thr,me){if(me==null)return;let ch=false;
+ for(const m of chatMsgs(s,thr)){
+  if(!chatIdEq(m.from,me)&&!chatIdIn(m.readBy,me)){m.readBy=(m.readBy||[]).concat([me]);ch=true}}
  if(ch)save(s)}
 function chatLast(s,thr){const a=chatMsgs(s,thr);return a.length?a[a.length-1]:null}
 function chatFmt(ts){const d=new Date(ts||0);const t=pad2(d.getHours())+':'+pad2(d.getMinutes());
- const td=TODAY();
  const ds=String(d.getFullYear())+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
- return ds===td?t:fdate(ds)+' '+t}
+ return ds===TODAY()?t:fdate(ds)+' '+t}
+function chatFmtList(ts){if(!ts)return '';const d=new Date(ts);
+ const ds=String(d.getFullYear())+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
+ if(ds===TODAY())return pad2(d.getHours())+':'+pad2(d.getMinutes());
+ const y=new Date();y.setDate(y.getDate()-1);
+ const ys=String(y.getFullYear())+'-'+pad2(y.getMonth()+1)+'-'+pad2(y.getDate());
+ return ds===ys?'أمس':fdate(ds)}
+/* علامات القراءة لرسالة مني: فردي ✓✓ لو الطرف التاني قرأ، مجموعة بعدد اللي قرأوا */
+function chatTicks(m,me,other){const rb=(m.readBy||[]).filter(x=>!chatIdEq(x,me)&&String(x)!=='0');
+ if(other!=null)return chatIdIn(rb,other)
+  ?'<span class="chat-ticks read" title="اتقرأت">✓✓</span>'
+  :'<span class=chat-ticks title="اتسلّمت">✓</span>';
+ return rb.length
+  ?'<span class="chat-ticks read" title="قرأها '+rb.length+'">✓✓ '+num(rb.length)+'</span>'
+  :'<span class=chat-ticks title="اتسلّمت">✓</span>'}
+
+/* ---------- الحضور (متصل الآن) ---------- */
+let _chatPres={at:0,known:false,map:{},sig:'',busy:false};
+function chatPresenceSrv(){return !!(window.NH&&typeof window.NH.presence==='function')}
+function chatOnline(id,me){if(me!=null&&chatIdEq(id,me))return true;
+ if(!_chatPres.known)return null;return !!_chatPres.map[String(id)]}
+async function chatPresencePoll(minGap){
+ if(!chatPresenceSrv()||!curUser())return;
+ const now=Date.now();
+ if(_chatPres.busy||now-_chatPres.at<(minGap==null?10000:minGap))return;
+ _chatPres.busy=true;
+ try{
+  const r=await window.NH.presence(),s=store(),map={};
+  const resolve=id=>{const str=String(id);if(/^\d+$/.test(str))return str;
+   const un=str.indexOf('u:')===0?str.slice(2):str;
+   const u=chatUsers().find(x=>x.u===un);
+   return u?String(chatIdentityOf(s,u)):('u:'+un)};
+  const put=(id,on)=>{if(id!=null&&id!=='')map[resolve(id)]=on!==false};
+  const list=Array.isArray(r)?r:(r&&(r.online||r.users||r.presence||r.list));
+  if(Array.isArray(list))for(const x of list){if(x==null)continue;
+   if(typeof x==='object')put(x.id!=null?x.id:(x.empId!=null?x.empId:(x.u!=null?x.u:x.username)),
+    x.online!==false&&x.on!==false);
+   else put(x,true)}
+  else if(r&&typeof r==='object')for(const k of Object.keys(r)){const v=r[k];
+   put(k,(v&&typeof v==='object')?v.online!==false:!!v)}
+  const sig=JSON.stringify(map),changed=sig!==_chatPres.sig;
+  _chatPres={at:Date.now(),known:true,map:map,sig:sig,busy:false};
+  if(changed&&/^chat/.test(route)&&curUser()){
+   const ae=document.activeElement;
+   if(!ae||!/INPUT|TEXTAREA/.test(ae.tagName||''))render()}
+ }catch(e){_chatPres.busy=false;_chatPres.at=Date.now()}
+}
+function chatAva(name,id,me,kind){const on=kind==='dm'?chatOnline(id,me):null;
+ return '<span class="chat-ava'+(kind&&kind!=='dm'?' grp':'')+'" aria-hidden=true>'
+  +esc(kind==='all'?'🏥':chatInitials(name))
+  +(on?'<i class=chat-dot title="متصل الآن"></i>':'')+'</span>'}
+function chatPresenceHint(){
+ if(chatPresenceSrv())return '';
+ return '<p class="hint chat-pres-hint">حالة «متصل الآن» للزملاء بتظهر في نسخة السيرفر — هنا ظاهر إنك متصل بس.</p>'}
 
 /* ---------- إرسال ---------- */
+function chatCanOpen(s,thr,me){const p=chatParseDM(thr);
+ if(p)return chatIdIn(p,me);
+ if(String(thr).indexOf('g:')===0){const g=chatGroupOf(s,String(thr).slice(2));
+  return !!g&&chatIdIn(chatMembers(s,g),me)}
+ return false}
 window.chatSend=ev=>{ev.preventDefault();if(!canAct('chatUse'))return noPerm('chatUse');
- const s=store(),me=chatMe(s);if(!me)return warn('اختر اسمك من قائمة الموظفين الأول','الشات');
- const f=new FormData(ev.target);const text=String(f.get('text')||'').trim();
- const thr=String(ev.target.getAttribute('data-thr')||route.slice(5));
+ const s=store(),me=chatMe(s);if(me==null)return;
+ const f=new FormData(ev.target),text=String(f.get('text')||'').trim();
+ const thr=chatCanonThr(String(ev.target.getAttribute('data-thr')||route.slice(5)));
  if(!text)return;
- s.msgs.push({id:nid(s,'msgs'),thr,from:+me,fromName:chatEmpName(s,me),text,at:NOWT(),ts:Date.now(),
-  kind:'msg',readBy:[+me]});
+ if(!chatCanOpen(s,thr,me))return warn('المحادثة دي غير متاحة ليك','الشات');
+ const myP=chatPerson(s,me),role=chatRoleLabel(curUser());
+ s.msgs.push({id:nid(s,'msgs'),thr:thr,from:me,fromName:myP.name,fromSub:role||myP.sub||'',
+  text:text,at:NOWT(),ts:Date.now(),kind:'msg',readBy:[me]});
  AUD('chatSend','شات',0,'رسالة في '+thr);
  save(s);render();
  const box=document.getElementById('chat-body');if(box)box.scrollTop=box.scrollHeight;
  setTimeout(()=>{const i=document.querySelector('form.chatform input[name=text]');if(i)i.focus()},60)};
 
-/* ---------- شاشات ---------- */
-function VChats(){const s=store(),me=chatMe(s);
- let h='<div class=wlcm>💬 الشات والتعليمات</div>';
- if(!me)return h+VChatPickMe(s);
- const un=chatUnreadAll(s,me);
- h+='<div class=cards><div class=card><small>رسائل غير مقروءة</small><b>'+num(un)+'</b></div>'
-  +'<div class=card><small>تعليمات مفتوحة</small><b>'+num((s.instrs||[]).filter(i=>!i.deleted&&i.status!=='closed').length)+'</b></div>'
-  +'<div class=card><small>أنا</small><b>'+esc(chatEmpName(s,me))+'</b></div></div>';
- h+='<div class=panel><button class="add sm" onclick="go(\'chat-new\')">✉ محادثة جديدة</button> '
-  +(canAct('instrSend')?'<button class="add sm" onclick="go(\'instr-new\')">📌 تعليم جديد</button> ':'')
-  +(canAct('chatAdmin')?'<button class="add sm grey" onclick="go(\'chatg-new\')">👥 مجموعة جديدة</button> ':'')
+/* ---------- قائمة المحادثات ---------- */
+let _chatQ='',_chatNewQ='';
+window.chatQSet=v=>{_chatQ=String(v||'');render();
+ const i=document.getElementById('chat-q');
+ if(i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length)}catch(e){}}};
+window.chatNewQSet=v=>{_chatNewQ=String(v||'');render();
+ const i=document.getElementById('chat-new-q');
+ if(i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length)}catch(e){}}};
+function chatKindLbl(t){return t.kind==='all'?'مجموعة المستشفى كلها'
+ :t.kind==='dept'?'مجموعة قسم':t.kind==='custom'?'مجموعة':'محادثة فردية'}
+function VChats(){const s=store(),me=chatMe(s),u=curUser()||{};
+ chatPresencePoll();
+ const people=chatPeople(s),myP=chatPerson(s,me,people),role=chatRoleLabel(u);
+ const un=chatUnreadAll(s,me),arch=chatArch();
+ const openInstr=(s.instrs||[]).filter(i=>!i.deleted&&i.status!=='closed').length;
+ let h='<div class=wlcm>💬 الشات والتعليمات</div>'
+  +'<div class=chat-head>'+chatAva(myP.name,me,me,'dm')
+  +'<div class=chat-head-main><b>أنا: '+esc(myP.name)+(role?' ('+esc(role)+')':'')+'</b>'
+  +'<small class=chat-on>● متصل الآن</small></div>'
+  +'<div class=chat-head-chips>'
+  +(un?'<span class=chat-chip>'+num(un)+' غير مقروءة</span>':'')
+  +(openInstr?'<span class=chat-chip>'+num(openInstr)+' تعليمات مفتوحة</span>':'')
+  +'</div></div>';
+ h+='<div class="panel chat-tools"><button class="add sm" onclick="go(\'chat-new\')">✉ محادثة جديدة</button>'
+  +(canAct('instrSend')?'<button class="add sm" onclick="go(\'instr-new\')">📌 تعليم جديد</button>':'')
+  +(canAct('chatAdmin')?'<button class="add sm grey" onclick="go(\'chatg-new\')">👥 مجموعة جديدة</button>':'')
   +'<button class="add sm grey" onclick="go(\'instrs\')">📋 التعليمات</button>'
-  +'<button class="add sm grey" onclick="chatPickMe()">'+ICO.users+' تغيير اسمي</button>'
-  +'<button class="add sm grey" onclick="chatArchToggle()">'+(typeof _archView!=='undefined'&&_archView?'📥 رجوع للمحادثات':'📦 المؤرشفة ('+num(chatArch().length)+')')+'</button></div>';
- const arch=chatArch();
- const ths=chatThreads(s,me).filter(t=>_archView?arch.includes(t.thr):!arch.includes(t.thr))
-  .map(t=>{const l=chatLast(s,t.thr);return {t,l,u:chatUnread(s,t.thr,me)}})
-  .sort((a,b)=>((b.l&&b.l.ts)||0)-((a.l&&a.l.ts)||0));
- h+='<div class=sec><h3>المحادثات</h3>'+(ths.length?ths.map(x=>
-  '<div class=invrow onclick="go(\'chat-'+x.t.thr+'\')" style="cursor:pointer">'
-  +'<span class=no>'+(x.u?'<b class=up>'+num(x.u)+'</b>':(x.t.kind==='dm'?'✉':'👥'))+'</span>'
-  +'<span class=m><b>'+esc(x.t.name)+'</b><br><small>'+esc(x.l?String(x.l.text||'').slice(0,60):'— محادثة جديدة —')+'</small></span>'
-  +'<span class=hint>'+(x.l?chatFmt(x.l.ts):'')+'</span>'
-  +(typeof _archView!=='undefined'&&_archView?'<button class="add sm grey" onclick="event.stopPropagation();chatArchDel(\''+x.t.thr+'\')">رجّع</button>':'')
-  +'</div>').join('')
-  :'<p class=hint>لا توجد محادثات بعد.</p>')+'</div>';
+  +'<button class="add sm grey" onclick="chatArchToggle()">'+(_archView?'📥 رجوع للمحادثات':'📦 المؤرشفة ('+num(arch.length)+')')+'</button></div>';
+ h+=chatPresenceHint();
+ h+='<div class=chat-search><input id=chat-q type=search placeholder="🔍 دوّر في المحادثات أو الأشخاص" value="'
+  +esc(_chatQ)+'" oninput="chatQSet(this.value)"></div>';
+ const q=chatNormName(_chatQ)||String(_chatQ||'').trim();
+ const kindOrd={all:0,dept:1,custom:2,dm:3};
+ const rows=chatThreads(s,me)
+  .filter(t=>_archView?chatArchHas(t.thr,arch):!chatArchHas(t.thr,arch))
+  .map(t=>({t:t,l:chatLast(s,t.thr),u:chatUnread(s,t.thr,me)}))
+  .filter(x=>{if(!q)return true;
+   const hay=[x.t.name,x.t.sub||'',chatKindLbl(x.t),
+    x.l?(x.l.fromName||'')+' '+String(x.l.text||''):'',
+    x.t.kind!=='dm'?x.t.members.map(id=>chatEmpName(s,id)).join(' '):''].join(' ');
+   return hay.indexOf(String(_chatQ).trim())>=0||chatNormName(x.t.name).indexOf(q)>=0})
+  .sort((a,b)=>(((b.l&&b.l.ts)||0)-((a.l&&a.l.ts)||0))
+   ||((kindOrd[a.t.kind]||9)-(kindOrd[b.t.kind]||9))
+   ||String(a.t.name).localeCompare(String(b.t.name),'ar'));
+ h+='<div class=sec><h3>'+(_archView?'المحادثات المؤرشفة':'المحادثات')+'</h3>';
+ if(rows.length)h+='<div class=chat-list>'+rows.map(x=>{
+  const t=x.t,l=x.l,mine=l&&chatIdEq(l.from,me);
+  const sender=l?(mine?'أنت':(l.fromName||chatEmpName(s,l.from))):'';
+  const prev=l?((t.kind!=='dm'||mine)?sender+': ':'')+String(l.text||'').slice(0,80)
+   :(t.kind==='dm'?'ابدأ المحادثة':chatKindLbl(t)+' — '+num(t.members.length)+' عضو');
+  const on=t.kind==='dm'?chatOnline(t.other,me):null;
+  const sub=t.kind==='dm'?(on?'متصل الآن':(t.sub||''))
+   :chatKindLbl(t)+' · '+num(t.members.length)+' عضو';
+  return '<div class="chat-row'+(x.u?' unread':'')+'" onclick="go(\'chat-'+t.thr+'\')">'
+   +chatAva(t.name,t.other,me,t.kind)
+   +'<div class=chat-row-main><div class=chat-row-top><b class=chat-name>'+esc(t.name)+'</b>'
+   +(l?'<span class=chat-time>'+esc(chatFmtList(l.ts))+'</span>':'')+'</div>'
+   +(sub?'<small class="chat-sub'+(on?' chat-on':'')+'">'+esc(sub)+'</small>':'')
+   +'<div class=chat-row-top><small class=chat-preview>'
+   +(mine?chatTicks(l,me,t.kind==='dm'?t.other:null)+' ':'')+esc(prev)+'</small>'
+   +(x.u?'<span class=chat-badge>'+num(x.u)+'</span>':'')+'</div></div>'
+   +(_archView?'<button class="add sm grey" onclick="event.stopPropagation();chatArchDel(\''+t.thr+'\')">رجّع</button>':'')
+   +'</div>'}).join('')+'</div>';
+ else h+='<p class=hint>'+(q?'مفيش محادثات مطابقة لبحثك.'
+  :_archView?'مفيش محادثات مؤرشفة.':'لا توجد محادثات بعد.')+'</p>';
+ h+='</div>';
+ if(q&&!_archView){
+  const hits=people.filter(p=>!chatIdEq(p.id,me)
+    &&(chatNormName(p.name).indexOf(q)>=0||String(p.sub||'').indexOf(String(_chatQ).trim())>=0))
+   .slice(0,20);
+  if(hits.length)h+='<div class=sec><h3>أشخاص</h3><div class=chat-list>'
+   +hits.map(p=>chatPersonRow(s,p,me)).join('')+'</div></div>'}
  return h}
-function VChatPickMe(s){
- const emps=(s.employees||[]).filter(e=>e.active!==false);
- return '<div class=panel><h3>مين انت؟</h3><p class=hint>اختر اسمك من قائمة الموظفين لأجل الرسايل توصلك باسمك.</p>'
-  +'<select onchange="chatSetMe(this.value)"><option value=0>— اختر —</option>'
-  +emps.map(e=>'<option value="'+e.id+'">'+esc(e.name)+(e.job?' — '+esc(e.job):'')+'</option>').join('')+'</select></div>'}
-window.chatPickMe=()=>{const s=store();
- if(!(s.employees||[]).filter(e=>e.active!==false).length)return warn('أضف الموظفين الأول من شاشة الموظفين','الشات');
- go('chat-me')};
-function VChatNew(){const s=store(),me=chatMe(s);
+function chatPersonRow(s,p,me){const on=chatOnline(p.id,me);
+ return '<div class=chat-row onclick="go(\'chat-'+chatThrD(me,p.id)+'\')">'
+  +chatAva(p.name,p.id,me,'dm')
+  +'<div class=chat-row-main><div class=chat-row-top><b class=chat-name>'+esc(p.name)+'</b></div>'
+  +'<small class="chat-sub'+(on?' chat-on':'')+'">'
+  +esc(on?'متصل الآن':(p.sub||''))+(on&&p.sub?' · '+esc(p.sub):'')+'</small></div>'
+  +'<button class="add sm" type=button>فتح</button></div>'}
+function VChatNew(){const s=store(),me=chatMe(s);chatPresencePoll();
  let h='<div class=crumb><a href="#" onclick="go(\'chat\');return false">← الشات</a></div>'
-  +'<div class=sec><h3>✉ محادثة جديدة</h3>';
- const emps=(s.employees||[]).filter(e=>e.active!==false&&+e.id!==+me);
- h+=emps.length?emps.map(e=>'<div class=invrow onclick="go(\'chat-'+chatThrD(me,e.id)+'\')" style="cursor:pointer">'
-  +'<span class=no>'+esc(String(e.name||'').slice(0,2))+'</span><span class=m><b>'+esc(e.name)+'</b><br><small>'+esc(e.job||'')+'</small></span>'
-  +'<button class="add sm">فتح</button></div>').join(''):'<p class=hint>لا يوجد موظفون مسجلين.</p>';
+  +'<div class=sec><h3>✉ محادثة جديدة</h3>'+chatPresenceHint()
+  +'<div class=chat-search><input id=chat-new-q type=search placeholder="🔍 دوّر باسم الزميل أو وظيفته" value="'
+  +esc(_chatNewQ)+'" oninput="chatNewQSet(this.value)"></div>';
+ const q=chatNormName(_chatNewQ)||String(_chatNewQ||'').trim();
+ const people=chatPeople(s).filter(p=>!chatIdEq(p.id,me))
+  .filter(p=>!q||chatNormName(p.name).indexOf(q)>=0
+   ||String(p.sub||'').indexOf(String(_chatNewQ).trim())>=0)
+  .sort((a,b)=>((chatOnline(b.id,me)?1:0)-(chatOnline(a.id,me)?1:0))
+   ||String(a.name).localeCompare(String(b.name),'ar'));
+ h+=people.length?'<div class=chat-list>'+people.map(p=>chatPersonRow(s,p,me)).join('')+'</div>'
+  :'<p class=hint>'+(q?'مفيش حد مطابق لبحثك.':'لا يوجد زملاء مسجلين بعد.')+'</p>';
  return h+'</div>'}
-function VChatGroupForm(){const s=store(),me=chatMe(s);
+function VChatGroupForm(){const s=store(),me=chatMe(s);chatPresencePoll();
+ const people=chatPeople(s).sort((a,b)=>String(a.name).localeCompare(String(b.name),'ar'));
  let h='<div class=crumb><a href="#" onclick="go(\'chat\');return false">← الشات</a></div>'
   +'<form class=fcard onsubmit="chatGroupSave(event)"><h3>👥 مجموعة جديدة</h3>'
   +'<label>اسم المجموعة<input name=name required placeholder="مثال: وردية الليل"></label>'
-  +'<label>الأعضاء</label><div class=chklist>'
-  +(s.employees||[]).filter(e=>e.active!==false).map(e=>'<label class=chk><input type=checkbox name=mem value="'+e.id+'"> '+esc(e.name)+(e.job?' <small>('+esc(e.job)+')</small>':'')+'</label>').join('')
-  +'</div><div class=fbtns><button class=add>إنشاء المجموعة</button><button class="add grey" type=button onclick="go(\'chat\')">رجوع</button></div></form>';
+  +'<label>الأعضاء</label>'
+  +'<div class=chat-search><input type=search placeholder="🔍 دوّر في الأعضاء" oninput="chatGrpFilter(this.value)"></div>'
+  +'<div class=chklist id=chat-grp-mem>'
+  +people.map(p=>{const isMe=chatIdEq(p.id,me),on=chatOnline(p.id,me);
+    return '<label class=chk data-nm="'+esc(chatNormName(p.name)+' '+(p.sub||''))+'">'
+     +'<input type=checkbox name=mem value="'+esc(String(p.id))+'"'
+     +(isMe?' checked disabled':'')+'> '+esc(p.name)
+     +(isMe?' <small>(أنت — هتتضاف تلقائيًا)</small>':'')
+     +(p.sub?' <small>('+esc(p.sub)+')</small>':'')
+     +(on&&!isMe?' <small class=chat-on>● متصل الآن</small>':'')+'</label>'}).join('')
+  +'</div><div class=fbtns><button class=add>إنشاء المجموعة</button>'
+  +'<button class="add grey" type=button onclick="go(\'chat\')">رجوع</button></div></form>';
  return h}
+window.chatGrpFilter=v=>{const q=chatNormName(v)||String(v||'').trim();
+ document.querySelectorAll('#chat-grp-mem .chk').forEach(el=>{
+  el.style.display=(!q||String(el.getAttribute('data-nm')||'').indexOf(q)>=0)?'':'none'})};
 window.chatGroupSave=ev=>{ev.preventDefault();if(!canAct('chatAdmin'))return noPerm('chatAdmin');
  const s=store(),f=new FormData(ev.target),me=chatMe(s);
  const name=String(f.get('name')||'').trim();if(!name)return warn('أدخل اسم المجموعة','مجموعة');
- const members=f.getAll('mem').map(Number).filter(x=>x>0);
- if(me&&!members.includes(+me))members.push(+me);
+ const members=[],seen={};
+ for(const x of f.getAll('mem')){const id=chatIdNorm(x);
+  if(id!=null&&!seen[String(id)]){seen[String(id)]=1;members.push(id)}}
+ if(me!=null&&!chatIdIn(members,me))members.push(me);
  const id=nid(s,'chatGroups');
- s.chatGroups.push({id,name,kind:'custom',members,by:(curUser()||{}).name||'',created:TODAY()});
+ s.chatGroups.push({id:id,name:name,kind:'custom',members:members,by:me,
+  byName:chatEmpName(s,me),created:TODAY()});
  AUD('chatGroupNew','شات',id,'مجموعة '+name+' ('+members.length+' عضو)');
  save(s);toast('تمت المجموعة');go('chat-g:'+id)};
-function VChat(thr){const s=store(),me=chatMe(s);
- if(!me)return VChatPickMe(s);
- let title='',sub='';
- if(String(thr).startsWith('g:')){const g=chatGroupOf(s,String(thr).slice(2));if(!g)return '<p class=hint>المجموعة غير موجودة. <a href="#" onclick="go(\'chat\');return false">رجوع</a></p>';
-  title=g.name;sub='مجموعة — '+chatMembers(s,g).length+' عضو'}
- else{const p=String(thr).slice(2).split('-').map(Number);const other=p[0]===+me?p[1]:p[0];
-  title=chatEmpName(s,other);sub='محادثة فردية'}
- chatMarkRead(s,thr,me);
+function chatUnavailable(){
+ return '<div class=crumb><a href="#" onclick="go(\'chat\');return false">← الشات</a></div>'
+  +'<div class=panel><h3>المحادثة غير متاحة</h3>'
+  +'<p class=hint>المحادثة دي مش من محادثاتك، أو اتشالت. ارجع لقائمة المحادثات وافتح محادثة من اللي تخصك.</p>'
+  +'<button class="add sm" onclick="go(\'chat\')">رجوع للمحادثات</button></div>'}
+function VChat(thr){const s=store(),me=chatMe(s);chatPresencePoll();
+ thr=chatCanonThr(thr);
+ const people=chatPeople(s);
+ let title='',sub='',members=[],other=null,isGroup=false,group=null;
+ if(String(thr).indexOf('g:')===0){group=chatGroupOf(s,String(thr).slice(2));
+  if(!group)return chatUnavailable();
+  members=chatMembers(s,group,people);isGroup=true;
+  if(!chatIdIn(members,me))return chatUnavailable();
+  title=chatGroupName(group);
+  const onN=_chatPres.known?members.filter(id=>chatOnline(id,me)).length:null;
+  sub=chatKindLbl({kind:group.kind})+' · '+num(members.length)+' عضو'
+   +(onN!=null?' · '+num(onN)+' متصل الآن':'')}
+ else{const p=chatParseDM(thr);
+  if(!p||!chatIdIn(p,me))return chatUnavailable();
+  members=p;other=chatIdEq(p[0],me)?p[1]:p[0];
+  const person=chatPerson(s,other,people),on=chatOnline(other,me);
+  title=person.name;
+  sub=on?'متصل الآن'+(person.sub?' · '+person.sub:'')
+   :(person.sub||'محادثة فردية')+(_chatPres.known?' · غير متصل':'')}
+ const memberNames=members.map(id=>chatPerson(s,id,people).name).join('، ');
+ if(chatIdIn(members,me))chatMarkRead(s,thr,me);
  const ms=chatMsgs(s,thr);
  let h='<div class=crumb><a href="#" onclick="go(\'chat\');return false">← الشات</a></div>'
-  +'<div class=mtop><h3>💬 '+esc(title)+'</h3><small class=hint>'+esc(sub)+'</small>'
+  +'<div class="mtop chat-thread-head">'+chatAva(title,other,me,isGroup?group.kind:'dm')
+  +'<div class=chat-head-main><h3>'+esc(title)+'</h3>'
+  +'<small class=hint title="'+esc(memberNames)+'">'+esc(sub)+'</small></div>'
   +'<button class="add sm grey" onclick="chatArchAdd(\''+esc(thr)+'\')">📦 أرشفة</button></div>';
- h+='<div class=sec id=chat-body style="max-height:56vh;overflow:auto;display:flex;flex-direction:column;gap:8px">'
-  +(ms.length?ms.map(m=>{const mine=+m.from===+me;
+ if(isGroup)h+='<details class=grp-mems><summary>أعضاء المجموعة ('+num(members.length)+')</summary>'
+  +'<div class=chat-list>'+members.map(id=>{const p=chatPerson(s,id,people),on=chatOnline(id,me);
+    return '<div class=chat-row static>'+chatAva(p.name,id,me,'dm')
+     +'<div class=chat-row-main><b class=chat-name>'+esc(p.name)
+     +(chatIdEq(id,me)?' (أنت)':'')+'</b>'
+     +'<small class="chat-sub'+(on?' chat-on':'')+'">'
+     +esc(on?'متصل الآن':(p.sub||''))+(on&&p.sub?' · '+esc(p.sub):'')+'</small></div></div>'}).join('')
+  +'</div></details>';
+ h+='<div class="sec chatbody" id=chat-body>'
+  +(ms.length?ms.map(m=>{const mine=chatIdEq(m.from,me);
+   const sender=chatPerson(s,m.from,people);
+   const sName=m.fromName||sender.name,sSub=m.fromSub||sender.sub;
    let extra='';
    if(m.kind==='instr'){const i=(s.instrs||[]).find(x=>+x.id===+m.instr);
-    const done=i&&(i.acked||[]).map(a=>+a.e).includes(+me);
-    extra='<div style="margin-top:6px">'+(done?'<span class=okbox style="display:inline-block;padding:2px 8px">✅ تم الاطلاع</span>'
+    const done=i&&(i.acked||[]).some(a=>chatIdEq(a.e,me));
+    extra='<div class=chat-instr-ack>'+(done
+     ?'<span class="okbox chat-ack-done">✅ تم الاطلاع</span>'
      :'<button class="add sm" onclick="instrAck('+m.instr+')">✅ تم الاطلاع</button>')+'</div>'}
-   return '<div style="align-self:'+(mine?'flex-start':'flex-end')+';max-width:78%;background:'+(mine?'#e8f0ff':'#f4f6fa')
-    +';border:1px solid #dfe6f3;border-radius:12px;padding:8px 12px">'
-    +'<div style="font-weight:700;font-size:12px;color:#2C58B7">'+esc(m.fromName||chatEmpName(s,m.from))+'</div>'
-    +'<div style="white-space:pre-wrap">'+esc(m.text)+'</div>'
-    +'<div style="font-size:11px;color:#7a869a;margin-top:4px" dir=ltr>'+esc(chatFmt(m.ts))+'</div>'+extra+'</div>'}).join('')
+   return '<div class="chatmsg'+(mine?' mine':'')+'">'
+    +(!mine&&(isGroup||String(m.from)==='0')
+      ?'<div class=who>'+esc(sName)+(sSub?' <small>('+esc(sSub)+')</small>':'')+'</div>':'')
+    +'<div class=chat-text>'+esc(m.text)+'</div>'
+    +'<div class=when><span dir=ltr>'+esc(chatFmt(m.ts))+'</span>'
+    +(mine?' '+chatTicks(m,me,isGroup?null:other):'')+'</div>'+extra+'</div>'}).join('')
    :'<p class=hint>لا توجد رسايل بعد — أدخل أول رسالة.</p>')+'</div>';
  h+='<form class=chatform data-thr="'+esc(thr)+'" onsubmit="chatSend(event)">'
   +'<input name=text placeholder="أدخل رسالتك…" autocomplete=off required>'
   +'<button class=add>إرسال</button></form>';
+ setTimeout(()=>{const box=document.getElementById('chat-body');
+  if(box&&/^chat-/.test(route))box.scrollTop=box.scrollHeight},30);
  return h}
 
 /* ---------- التعليمات ---------- */
 function instrById(s,id){return (s.instrs||[]).find(i=>+i.id===+id&&!i.deleted)||null}
-function instrAudience(s,i){if(i.toKind==='group'){const g=chatGroupOf(s,i.groupId);return chatMembers(s,g)}
- return (s.employees||[]).filter(e=>e.active!==false).map(e=>+e.id)}
-function instrPending(s,i){const ac=(i.acked||[]).map(a=>+a.e);return instrAudience(s,i).filter(e=>!ac.includes(+e))}
+function instrAudience(s,i){if(i.toKind==='group'){const g=chatGroupOf(s,i.groupId);
+  return g?chatMembers(s,g):[]}
+ return chatPeople(s).map(p=>p.id)}
+function instrPending(s,i){const ac=(i.acked||[]).map(a=>a.e);
+ return instrAudience(s,i).filter(e=>!chatIdIn(ac,e))}
 function VInstrs(){const s=store(),me=chatMe(s);
  let h='<div class=crumb><a href="#" onclick="go(\'chat\');return false">← الشات</a></div>'
   +'<div class=mtop><h3>📋 التعليمات</h3>'
   +(canAct('instrSend')?'<button class="add sm" onclick="go(\'instr-new\')">📌 تعليم جديد</button>':'')+'</div>';
  const all=(s.instrs||[]).filter(i=>!i.deleted).sort((a,b)=>(b.ts||0)-(a.ts||0));
- const mine=all.filter(i=>instrAudience(s,i).includes(+me));
+ const mine=all.filter(i=>chatIdIn(instrAudience(s,i),me));
  h+='<div class=sec><h3>الذي يخصني</h3>'+(mine.length?mine.map(i=>{
-  const done=(i.acked||[]).map(a=>+a.e).includes(+me);
+  const done=(i.acked||[]).some(a=>chatIdEq(a.e,me));
   const pend=instrPending(s,i).length;
   return '<div class=invrow onclick="go(\'instr-'+i.id+'\')" style="cursor:pointer">'
    +'<span class=no>'+(done?'✅':'⏳')+'</span><span class=m><b>'+esc(i.no)+' — '+esc(String(i.text||'').slice(0,70))+'</b>'
-   +'<br><small>'+esc(i.byName||'')+' — '+esc(chatFmt(i.ts))+' — قيد الانتظار '+(pend)+' منهموا</small></span>'
+   +'<br><small>'+esc(i.byName||'')+' — '+esc(chatFmt(i.ts))+' — قيد الانتظار '+num(pend)+'</small></span>'
    +'<button class="add sm grey">فتح</button></div>'}).join(''):'<p class=hint>لا توجد تعليمات ليك.</p>')+'</div>';
  if(canAct('instrSend')){
   const pendTotal=all.filter(i=>instrPending(s,i).length).length;
   h+='<div class=sec><h3>كل التعليمات (للإدارة)</h3>'
    +(pendTotal?'<div class=warnbox>'+num(pendTotal)+' تعليم به أشخاص لم يؤكدوا — افتح التعليم ونبّه الذي لم يؤكد.</div>':'')
-   +(all.length?all.map(i=>{const p=instrPending(s,i);const tot=instrAudience(s,i).length;
+   +(all.length?all.map(i=>{const p=instrPending(s,i),tot=instrAudience(s,i).length;
     return '<div class=invrow onclick="go(\'instr-'+i.id+'\')" style="cursor:pointer">'
      +'<span class=no>'+(p.length?'⏳':'✅')+'</span><span class=m><b>'+esc(i.no)+' — '+esc(String(i.text||'').slice(0,60))+'</b>'
      +'<br><small>'+num(tot-p.length)+' من '+num(tot)+' أكدوا — '+esc(chatFmt(i.ts))+'</small></span>'
@@ -16170,9 +16418,9 @@ function VInstrForm(){const s=store();
   +'<form class=fcard onsubmit="instrSend(event)"><h3>📌 تعليم جديد</h3>'
   +'<label>نص التعليم<textarea name=text rows=4 required placeholder="أدخل التعليم بالتفصيل…"></textarea></label>'
   +'<label>لمين<select name=toKind onchange="instrToKind(this.value)">'
-  +'<option value=all>كل الموظفين</option><option value=group>مجموعة / قسم</option></select></label>'
+  +'<option value=all>كل المستشفى</option><option value=group>مجموعة / قسم</option></select></label>'
   +'<div id=instr-grp style="display:none"><label>المجموعة<select name=groupId>'
-  +gs.map(g=>'<option value="'+g.id+'">'+esc(g.name)+'</option>').join('')+'</select></label></div>'
+  +gs.map(g=>'<option value="'+g.id+'">'+esc(chatGroupName(g))+'</option>').join('')+'</select></label></div>'
   +'<label>مدة التصعيد للمدير (بالساعات)<input name=dueH type=number min=1 max=72 value=4></label>'
   +'<label>مرتبط بتعليم سابق (لو هذا تصحيح)<select name=parent><option value=0>— لا —</option>'
   +(s.instrs||[]).filter(i=>!i.deleted).map(i=>'<option value="'+i.id+'">'+esc(i.no)+' — '+esc(String(i.text||'').slice(0,40))+'</option>').join('')
@@ -16183,72 +16431,80 @@ function VInstrForm(){const s=store();
 window.instrToKind=v=>{const d=document.getElementById('instr-grp');if(d)d.style.display=(v==='group')?'':'none'};
 window.instrSend=ev=>{ev.preventDefault();if(!canAct('instrSend'))return noPerm('instrSend');
  const s=store(),me=chatMe(s),f=new FormData(ev.target);
+ if(me==null)return;
  const text=String(f.get('text')||'').trim();if(!text)return warn('أدخل نص التعليم','تعليم');
  const toKind=String(f.get('toKind')||'all');
  const groupId=+f.get('groupId')||0;
  const dueH=Math.max(1,+f.get('dueH')||4);
  const parent=+f.get('parent')||0;
- const id=nid(s,'instrs');
- const no='IN-'+id;
- const i={id,no,text,toKind,groupId:toKind==='group'?groupId:0,by:chatMe(s),byName:chatEmpName(s,me),
-  at:NOWT(),ts:Date.now(),dueH,acked:[],parent,status:'open'};
+ const id=nid(s,'instrs'),no='IN-'+id,myP=chatPerson(s,me);
+ const i={id:id,no:no,text:text,toKind:toKind,groupId:toKind==='group'?groupId:0,
+  by:me,byName:myP.name,at:NOWT(),ts:Date.now(),dueH:dueH,acked:[],parent:parent,status:'open'};
  s.instrs.push(i);
- const thr=toKind==='group'?('g:'+groupId):('g:'+((s.chatGroups||[]).find(g=>g.kind==='all'&&!g.deleted)||{}).id);
- s.msgs.push({id:nid(s,'msgs'),thr,from:+me||0,fromName:i.byName,text:'📌 تعليم '+no+': '+text,
-  at:NOWT(),ts:Date.now(),kind:'instr',instr:id,readBy:[+me]});
- AUD('instrSend','تعليم',id,no+' — '+(toKind==='all'?'كل الموظفين':'مجموعة '+groupId));
+ const allG=(s.chatGroups||[]).find(g=>g.kind==='all'&&!g.deleted);
+ const thr=toKind==='group'?('g:'+groupId):('g:'+(allG?allG.id:0));
+ s.msgs.push({id:nid(s,'msgs'),thr:thr,from:me,fromName:myP.name,
+  fromSub:chatRoleLabel(curUser())||myP.sub||'',
+  text:'📌 تعليم '+no+': '+text,at:NOWT(),ts:Date.now(),kind:'instr',instr:id,readBy:[me]});
+ AUD('instrSend','تعليم',id,no+' — '+(toKind==='all'?'كل المستشفى':'مجموعة '+groupId));
  save(s);toast('اترسل التعليم '+no);go('instr-'+id);printInstr(id)};
-window.instrAck=async id=>{const s=store(),me=chatMe(s);if(!me)return warn('اختر اسمك الأول','الشات');
+window.instrAck=async id=>{const s=store(),me=chatMe(s);if(me==null)return;
  const i=instrById(s,id);if(!i)return;
- if((i.acked||[]).map(a=>+a.e).includes(+me))return toast('انت أكدت سابقًا');
- if(!instrAudience(s,i).includes(+me))return toast('هذا التعليم غير موجه إليك');
- i.acked=(i.acked||[]).concat([{e:+me,at:new Date().toISOString()}]);
+ if((i.acked||[]).some(a=>chatIdEq(a.e,me)))return toast('انت أكدت سابقًا');
+ if(!chatIdIn(instrAudience(s,i),me))return toast('هذا التعليم غير موجه إليك');
+ i.acked=(i.acked||[]).concat([{e:me,at:new Date().toISOString()}]);
  AUD('instrAck','تعليم',id,i.no+' — '+chatEmpName(s,me));
  save(s);toast('تم التسجيل إنك شفت التعليم ✅');render()};
-window.instrNudge=async id=>{const s=store(),me=chatMe(s),i=instrById(s,id);if(!i)return;
- const pend=instrPending(s,i);if(!pend.length)return toast('كل الناس أكدت');
- const ok=await ask('هيتبعت تنبيه لـ'+pend.length+' موظف لم يؤكدوا.','تنبيه الذي لم يؤكد؟','ابعت');if(!ok)return;
- for(const e of pend){if(+e===+me)continue;const thr=chatThrD(me,e);
-  s.msgs.push({id:nid(s,'msgs'),thr,from:+me||0,fromName:i.byName,text:'🔔 تذكير: تعليم '+i.no+' محتاج تأكيدك — افتح الشات واضغط «تم الاطلاع».',
-   at:NOWT(),ts:Date.now(),kind:'msg',readBy:[+me||0]})}
+window.instrNudge=async id=>{const s=store(),me=chatMe(s),i=instrById(s,id);
+ if(!i||me==null)return;
+ const pend=instrPending(s,i).filter(e=>!chatIdEq(e,me));
+ if(!pend.length)return toast('كل الناس أكدت');
+ const ok=await ask('هيتبعت تنبيه لـ'+pend.length+' لم يؤكدوا.','تنبيه الذي لم يؤكد؟','ابعت');if(!ok)return;
+ const myP=chatPerson(s,me);
+ for(const e of pend){
+  s.msgs.push({id:nid(s,'msgs'),thr:chatThrD(me,e),from:me,fromName:myP.name,
+   fromSub:chatRoleLabel(curUser())||myP.sub||'',
+   text:'🔔 تذكير: تعليم '+i.no+' محتاج تأكيدك — افتح الشات واضغط «تم الاطلاع».',
+   at:NOWT(),ts:Date.now(),kind:'msg',readBy:[me]})}
  i.nudgedAt=new Date().toISOString();
  AUD('instrNudge','تعليم',id,i.no+' — تنبيه '+pend.length);
  save(s);toast('اتبعت التنبيه لـ'+pend.length);render()};
 function VInstr(id){const s=store(),me=chatMe(s),i=instrById(s,id);
  if(!i)return '<p class=hint>التعليم غير موجود.</p>';
- const aud=instrAudience(s,i),pend=instrPending(s,i);
- const ac=(i.acked||[]).map(a=>+a.e);
- const done=ac.includes(+me);
- const rows=aud.map(e=>{const a=(i.acked||[]).find(x=>+x.e===+e);const em=chatEmp(s,e)||{};
-  return [esc(em.name||('#'+e)),esc(em.job||''),a?'✅ أكد':'⏳ قيد الانتظار',a?esc(chatFmt(Date.parse(a.at)||0)):'']});
+ const people=chatPeople(s),aud=instrAudience(s,i),pend=instrPending(s,i);
+ const ac=(i.acked||[]).map(a=>a.e),done=chatIdIn(ac,me);
+ const rows=aud.map(e=>{const a=(i.acked||[]).find(x=>chatIdEq(x.e,e)),p=chatPerson(s,e,people);
+  return [esc(p.name),esc(p.sub||''),a?'✅ أكد':'⏳ قيد الانتظار',
+   a?esc(chatFmt(Date.parse(a.at)||0)):'']});
  let h='<div class=crumb><a href="#" onclick="go(\'instrs\');return false">← التعليمات</a></div>'
   +'<div class=mtop><h3>📌 '+esc(i.no)+'</h3>'
   +'<button class="add sm grey" onclick="printInstr('+i.id+')">'+ICO.printer+' ورقة التعليمات</button></div>'
   +'<div class=sec><div style="white-space:pre-wrap;font-size:15px;line-height:1.9">'+esc(i.text)+'</div>'
   +'<div class=hint style="margin-top:8px">من: '+esc(i.byName||'')+' — '+esc(chatFmt(i.ts))+' — '
-  +(i.toKind==='all'?'كل الموظفين':'مجموعة '+esc((chatGroupOf(s,i.groupId)||{}).name||''))
+  +(i.toKind==='all'?'كل المستشفى':'مجموعة '+esc(chatGroupName(chatGroupOf(s,i.groupId))))
   +(i.parent?' — تصحيح لتعليم #'+i.parent:'')+'</div></div>';
  h+='<div class=cards><div class=card><small>المطلوب منهم</small><b>'+num(aud.length)+'</b></div>'
-  +'<div class=card><small>أكدوا</small><b>'+num(ac.length)+'</b></div>'
+  +'<div class=card><small>أكدوا</small><b>'+num(aud.length-pend.length)+'</b></div>'
   +'<div class=card><small>قيد الانتظار</small><b class="'+(pend.length?'warn':'')+'">'+num(pend.length)+'</b></div></div>';
  if(pend.length)h+='<div class=warnbox>'+num(pend.length)+' لم يؤكدوا'+(i.escalatedAt?' — اتصعّد للمدير '+esc(chatFmt(Date.parse(i.escalatedAt))):'')+'</div>';
  else h+='<div class=okbox>كل الناس أكدت ✅</div>';
  if(done)h+='<div class=okbox>انت أكدت إنك شفت التعليم ✅</div>';
- else if(aud.includes(+me))h+='<div class=panel><button class=add onclick="instrAck('+i.id+')">✅ تم الاطلاع</button></div>';
+ else if(chatIdIn(aud,me))h+='<div class=panel><button class=add onclick="instrAck('+i.id+')">✅ تم الاطلاع</button></div>';
  h+='<div class=sec><h3>مين أكد</h3>'+PRINT.tbl(['الاسم','الوظيفة','الحالة','وقت التأكيد'],rows)+'</div>';
  if(canAct('instrSend')&&pend.length)h+='<div class=panel><button class="add sm" onclick="instrNudge('+i.id+')">🔔 نبّه الذي قيد الانتظار</button></div>';
  return h}
 
 /* ---------- مطبوعات ---------- */
 window.instrHTML=function(id){const s=store(),i=instrById(s,id);if(!i)return '<p>التعليم غير موجود</p>';
- const aud=instrAudience(s,i);
- const rows=aud.map((e,n)=>{const a=(i.acked||[]).find(x=>+x.e===+e);const em=chatEmp(s,e)||{};
-  return [String(n+1),esc(em.name||('#'+e)),esc(em.job||''),a?'أكد':'قيد الانتظار',a?esc(chatFmt(Date.parse(a.at)||0)):'']});
+ const people=chatPeople(s),aud=instrAudience(s,i);
+ const rows=aud.map((e,n)=>{const a=(i.acked||[]).find(x=>chatIdEq(x.e,e)),p=chatPerson(s,e,people);
+  return [String(n+1),esc(p.name),esc(p.sub||''),a?'أكد':'قيد الانتظار',
+   a?esc(chatFmt(Date.parse(a.at)||0)):'']});
  return PRINT.doc({title:'ورقة تعليمات — '+i.no,
   sub:'مستشفى النحاس التخصصي — تعليمات وتأكيد الاطلاع',
   meta:['رقم التعليم: '+esc(i.no),'التاريخ: '+esc(chatFmt(i.ts)),'من: '+esc(i.byName||''),
-   'الموجه لـ: '+(i.toKind==='all'?'كل الموظفين':'مجموعة '+esc((chatGroupOf(s,i.groupId)||{}).name||'')),
-   'أكدوا: '+num((i.acked||[]).length)+' من '+num(aud.length)],
+   'الموجه لـ: '+(i.toKind==='all'?'كل المستشفى':'مجموعة '+esc(chatGroupName(chatGroupOf(s,i.groupId)))),
+   'أكدوا: '+num(aud.length-instrPending(s,i).length)+' من '+num(aud.length)],
   body:'<div class=inv-note style="font-size:14px;line-height:1.9;margin:8px 0;white-space:pre-wrap">'+esc(i.text)+'</div>'
    +PRINT.tbl(['م','الاسم','الوظيفة','أكد الاطلاع','وقت التأكيد'],rows),
   note:'التعليم لا يُعدَّل بعد إرساله. أي تصحيح يتم بتعليم جديد مرتبط بهذا الرقم.',
@@ -16256,9 +16512,9 @@ window.instrHTML=function(id){const s=store(),i=instrById(s,id);if(!i)return '<p
 window.printInstr=id=>accPrint(instrHTML(id),'ورقة تعليمات');
 
 /* ---------- التصعيد والتنبيهات ---------- */
-function chatEscalate(s){
- if(!Array.isArray(s.instrs))return 0;
- let n=0;const now=Date.now();
+function chatEscalate(s,me){
+ if(!Array.isArray(s.instrs)||me==null)return 0;
+ let n=0;const now=Date.now(),myName=chatEmpName(s,me);
  const allG=(s.chatGroups||[]).find(g=>g.kind==='all'&&!g.deleted);
  for(const i of s.instrs){
   if(i.deleted||i.escalatedAt)continue;
@@ -16267,29 +16523,33 @@ function chatEscalate(s){
   i.escalatedAt=new Date().toISOString();n++;
   const txt='⚠️ تصعيد: تعليم '+i.no+' عدّى '+(+i.dueH||4)+' ساعات و'+pend.length+' لم يؤكدوا: '
    +pend.map(e=>chatEmpName(s,e)).join('، ');
-  if(allG)s.msgs.push({id:nid(s,'msgs'),thr:'g:'+allG.id,from:0,fromName:'النظام',text:txt,
-   at:NOWT(),ts:Date.now(),kind:'msg',readBy:[]});
+  if(allG)s.msgs.push({id:nid(s,'msgs'),thr:'g:'+allG.id,from:me,fromName:myName,text:txt,
+   at:NOWT(),ts:Date.now(),kind:'msg',readBy:[me]});
   const mgrG=(s.chatGroups||[]).find(g=>!g.deleted&&String(g.name)==='إدارة');
-  if(mgrG)s.msgs.push({id:nid(s,'msgs'),thr:'g:'+mgrG.id,from:0,fromName:'النظام',text:txt,at:NOWT(),ts:Date.now(),kind:'msg',readBy:[]});
+  if(mgrG)s.msgs.push({id:nid(s,'msgs'),thr:'g:'+mgrG.id,from:me,fromName:myName,text:txt,
+   at:NOWT(),ts:Date.now(),kind:'msg',readBy:[me]});
   AUD('instrEscalate','تعليم',i.id,i.no+' — تصعيد لـ'+pend.length);
  }
  return n}
-let _chatTimer=null,_chatSeen=0;
+let _chatTimer=null,_chatPresTimer=null,_chatSeen=0;
 function chatBoot(){
  if(_chatTimer)return;
+ chatPresencePoll(0);
+ _chatPresTimer=setInterval(()=>{try{chatPresencePoll(20000)}catch(e){}},30000);
  _chatTimer=setInterval(()=>{
   try{
+   if(!curUser())return;
    const s=store();if(!s||!s.employees)return;
-   const me=chatMe(s);if(!me)return;
+   const me=chatMe(s);if(me==null)return;
    const n=chatUnreadAll(s,me);
    let newest=0,who='';
    for(const t of chatThreads(s,me)){const l=chatLast(s,t.thr);
-    if(l&&+l.from!==+me&&(l.ts||0)>newest){newest=l.ts||0;who=t.name}}
+    if(l&&!chatIdEq(l.from,me)&&(l.ts||0)>newest){newest=l.ts||0;who=t.name}}
    if(newest&&_chatSeen&&newest>_chatSeen&&!document.querySelector('.swal2-popup'))toast('💬 رسالة جديدة من '+who);
    if(newest)_chatSeen=newest;
    const base=String(document.title||'').replace(/^\(\d+\)\s*/,'');
    document.title=n?('('+n+') '+base):base;
-   if(chatEscalate(s)){save(s);render()}
+   if(chatEscalate(s,me)){save(s);render()}
   }catch(e){}
  },20000);
 }
