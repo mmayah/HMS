@@ -74,6 +74,21 @@ function validateDir(raw, opts) {
   const bad = BAD_SYNC.filter(k => low.indexOf(k) >= 0)[0];
   if (bad) { out.why = 'المسار جوه مجلد مزامنة سحابية (' + bad + ').'; out.hint = 'المزامنة السحابية بتقفل ملف قاعدة البيانات وتفسده. اختار مسار محلي برّه المزامنة، زي C:\\ElNahas أو D:\\ElNahas.'; return out; }
   if (isWin() && !/^[a-zA-Z]:\\/.test(d)) { out.why = 'المسار لازم يبدأ بحرف قرص، زي C:\\ElNahas.'; out.hint = 'C:\\ElNahas'; return out; }
+  /* System locations are refused: installing into Windows/Program Files breaks
+     ACLs, updates and the SYSTEM task, and a drive root is never an install dir. */
+  if (isWin()) {
+    const norm = low.replace(/\\+$/, '');
+    const sysDirs = ['windows', 'program files', 'program files (x86)', 'programdata',
+      'system volume information', '$recycle.bin', 'recovery', 'perflogs', 'msocache', 'config.msi'];
+    const parts = norm.split('\\');
+    if (/^[a-z]:$/.test(norm) || sysDirs.includes(parts[1] || '') ||
+        /\\(system32|syswow64|winsxs)(\\|$)/.test(norm) ||
+        /^[a-z]:\\users\\[^\\]+\\appdata(\\|$)/.test(norm)) {
+      out.why = 'المسار ده مكان نظام (' + d + ') — التثبيت هناك بيكسر الصلاحيات والتحديث.';
+      out.hint = 'اختار مجلد خاص بالبرنامج زي C:\\ElNahas أو D:\\ElNahas.';
+      return out;
+    }
+  }
   if (!opts.skipWrite && opts.testWrite !== false) {
     try {
       fs.mkdirSync(d, { recursive: true });
@@ -112,6 +127,9 @@ function ask(question, def) {
 }
 
 /* 0.36.188: PowerShell بالـEncodedCommand — أي مسار أو اسم عربي بيوصل سليم مهما كانت لغة الويندوز */
+/* PowerShell single-quoted string literal — every interpolated path/name goes
+   through this (a quote in --dir/--exclude values was a command injection). */
+function psQuote(v) { return "'" + String(v == null ? '' : v).replace(/'/g, "''") + "'"; }
 function psEncoded(cmd) {
   return Buffer.from(String(cmd), 'utf16le').toString('base64');
 }
@@ -244,34 +262,42 @@ function stopOldCopies() {
     }
   } catch (e) { res.notes.push('service cleanup: ' + String((e && e.message) || e).slice(0, 80)); }
 
-  const selfName = path.basename(process.execPath || '').toLowerCase();
-  const names = ['ElNahas-Server.exe', 'ElNahas-Server2.exe', 'ElNahas-Server3.exe', 'Server2.exe', 'ElNahas-Server-Setup.exe']
-    .filter(n => n.toLowerCase() !== selfName);
-  for (const nm of names) {
-    let out = '';
-    try {
-      execFileSync('taskkill', ['/F', '/T', '/IM', nm], { windowsHide: true, timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
-      res.killed.push(nm);
-    } catch (e) {
-      out = String((e && (e.stdout || e.stderr || e.message)) || '');
-      if (!/not found|not running|غير موجود|لا يوجد|لم يتم العثور/i.test(out)) res.notes.push(nm + ': ' + out.replace(/\s+/g, ' ').slice(0, 80));
+  /* Kill ONLY verified own processes: image name alone (Server2.exe!) or merely
+     owning the port is not proof — another hospital system must never be killed.
+     Verified = our distinctive exe names, or a path under an ElNahas/nahhas folder. */
+  const selfPid = process.pid;
+  try {
+    const outK = ps([
+      "$ErrorActionPreference='SilentlyContinue'",
+      "$names = @('ElNahas-Server','ElNahas-Server2','ElNahas-Server3','ElNahas','Server2')",
+      "foreach ($p in (Get-Process | Where-Object { $names -contains $_.ProcessName })) {",
+      "  $path = ''; try { $path = $p.Path } catch {}",
+      "  $own = ($p.ProcessName -like 'ElNahas*') -or ($path -match '(?i)elnahas|nahhas')",
+      "  if ($own -and $p.Id -ne " + selfPid + ") { Write-Output ('KILL ' + $p.Id + ' | ' + $p.ProcessName + ' | ' + $path); Stop-Process -Id $p.Id -Force }",
+      "  elseif ($p.Id -ne " + selfPid + ") { Write-Output ('SKIP ' + $p.Id + ' | ' + $p.ProcessName + ' | ' + $path) }",
+      "}"
+    ].join('; '), { quiet: true, timeout: 60000 });
+    for (const line of String(outK || '').split(/\r?\n/)) {
+      const t = line.trim();
+      if (t.startsWith('KILL ')) res.killed.push(t.slice(5));
+      else if (t.startsWith('SKIP ')) res.notes.push('not killed (unverified): ' + t.slice(5));
     }
-  }
-  /* نافذة العميل القديمة (اسمها مختلف عن المثبّت) */
-  if (selfName !== 'elnahas.exe') {
-    try { execFileSync('taskkill', ['/F', '/IM', 'ElNahas.exe'], { windowsHide: true, timeout: 15000, stdio: 'ignore' }); res.killed.push('ElNahas.exe'); } catch (_) { }
-  }
-  /* اللي لسه واخد البورت بنفسه — بالـPID، مهما كان اسم الملف (نسخة قديمة أو منسوخة باسم تاني) */
+  } catch (e) { res.notes.push('verified kill: ' + String((e && e.message) || e).slice(0, 80)); }
+  /* Port owner: kill only if verified ours (name/path), otherwise report and stop. */
   try {
     const out2 = ps([
       "$ErrorActionPreference='SilentlyContinue'",
       "$c = Get-NetTCPConnection -LocalPort " + PORT + " -State Listen",
-      "foreach ($x in $c) { $p = Get-Process -Id $x.OwningProcess; Write-Output ('PORT ' + $x.OwningProcess + ' | ' + $p.ProcessName + ' | ' + $p.Path) ; Stop-Process -Id $x.OwningProcess -Force }",
+      "foreach ($x in $c) { $p = Get-Process -Id $x.OwningProcess; $path=''; try { $path=$p.Path } catch {}; " +
+      "$own = ($p.ProcessName -like 'ElNahas*') -or ($path -match '(?i)elnahas|nahhas'); " +
+      "if ($own -and $p.Id -ne " + selfPid + ") { Write-Output ('PORT ' + $x.OwningProcess + ' | ' + $p.ProcessName + ' | ' + $path); Stop-Process -Id $x.OwningProcess -Force } " +
+      "else { Write-Output ('PORTOTHER ' + $x.OwningProcess + ' | ' + $p.ProcessName + ' | ' + $path) } }",
       "if (-not $c) { Write-Output 'PORT none' }"
     ].join('; '), { quiet: true, timeout: 60000 });
     for (const line of String(out2 || '').split(/\r?\n/)) {
       const t = line.trim();
       if (t.startsWith('PORT ') && t !== 'PORT none') res.portKill.push(t.slice(5));
+      else if (t.startsWith('PORTOTHER ')) res.notes.push('port held by another program (not killed): ' + t.slice(10));
     }
   } catch (e) { res.notes.push('port owner: ' + String((e && e.message) || e).slice(0, 80)); }
 
@@ -499,11 +525,11 @@ async function runInstall() {
     /* 0.36.188p: مهمة مخفية (wscript + run-hidden.vbs) بحساب SYSTEM وBootTrigger + إعادة تشغيل تلقائي عند الفشل.
        بنكتب run-hidden.vbs جنب السيرفر، والمهمة بتشغّله — يعني مفيش أي نافذة كونسول. */
     const winTask = require('./wintask.js');
-    const vbsHidden = path.join(TARGET, 'run-hidden.vbs');
     let taskOk = false, taskWhy = '';
     try {
-      fs.writeFileSync(vbsHidden, '\ufeff' + winTask.hiddenVbs(srvExe, '--no-open --service'), 'utf16le');
-      const xmlFile = winTask.writeTaskXml(path.join(DATA, 'task.xml'), { vbs: vbsHidden, workDir: TARGET });
+      /* Direct exe action: RestartOnFailure supervises the server itself. */
+      const xmlFile = winTask.writeTaskXml(path.join(DATA, 'task.xml'),
+        { exe: srvExe, args: '--no-open --service --port=' + PORT, workDir: TARGET });
       try { execFileSync('schtasks', ['/End', '/TN', winTask.TASK], { windowsHide: true, timeout: 20000 }); } catch (_) { }
       try { execFileSync('schtasks', ['/Delete', '/TN', winTask.TASK, '/F'], { windowsHide: true, timeout: 20000 }); } catch (_) { }
       execFileSync('schtasks', ['/Create', '/TN', winTask.TASK, '/XML', xmlFile, '/F'], { windowsHide: true, timeout: 30000 });
@@ -512,11 +538,11 @@ async function runInstall() {
     }
     try {
       const q = execFileSync('schtasks', ['/Query', '/TN', winTask.TASK, '/XML'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
-      const hasVbs = /run-hidden\.vbs/i.test(q);
+      const hasExe = /ElNahas-Server\.exe/i.test(q);
       const hasTrigger = /<BootTrigger[\s>]/i.test(q); /* Boot بس: Logon ما بيقومش من غير دخول */
       const hasRestart = /RestartOnFailure/i.test(q);
-      if (hasVbs && hasTrigger) { taskOk = true; if (!hasRestart) log('ملاحظة: إعادة التشغيل التلقائي مش متسجلة في المهمة'); }
-      else taskWhy = hasVbs ? 'المهمة مفيهاش تشغيل مع إقلاع الجهاز (BootTrigger)' : 'المهمة مش بتشغّل run-hidden.vbs';
+      if (hasExe && hasTrigger) { taskOk = true; if (!hasRestart) log('ملاحظة: إعادة التشغيل التلقائي مش متسجلة في المهمة'); }
+      else taskWhy = hasExe ? 'المهمة مفيهاش تشغيل مع إقلاع الجهاز (BootTrigger)' : 'المهمة مش بتشغّل ملف السيرفر';
     } catch (e) {
       if (!taskWhy) taskWhy = 'المهمة مش موجودة بعد الإنشاء (صلاحيات)';
     }
@@ -527,11 +553,25 @@ async function runInstall() {
        بعد ريستارت/رجوع كهربا من غير دخول. لو المهمة فشلت نقولها صريحة. */
     if (!taskOk) log('التشغيل التلقائي مش مفعّل — فعّله من إعدادات البرنامج بصلاحية مسؤول، والسيرفر هيقوم مع إقلاع الجهاز من غير تسجيل دخول.');
 
+    /* ACL hardening (elevated installs): only SYSTEM/Admins may WRITE the install
+       dir — a standard user (or malware running as one) cannot replace the exe or
+       read the database. Users keep read/execute so the client still opens. */
+    if (elevated) {
+      try {
+        execFileSync('icacls', [TARGET, '/inheritance:r',
+          '/grant:r', 'SYSTEM:(OI)(CI)F', 'Administrators:(OI)(CI)F', 'Users:(OI)(CI)RX'],
+          { windowsHide: true, timeout: 60000, stdio: 'ignore' });
+        log('ACL: install dir write = SYSTEM/Admins only');
+      } catch (e) { log('!! ACL hardening failed: ' + String((e && e.message) || e).slice(0, 120)); }
+    }
     if (doExcl) {
-      ps(`Add-MpPreference -ExclusionPath '${TARGET}'`);
-      /* 0.36.188: البورت ممكن يتزحلق لو 8080 مشغول — القاعدة بتغطي المدى كله */
-      ps(`if (-not (Get-NetFirewallRule -DisplayName 'El-Nahas-Server' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName 'El-Nahas-Server' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${PORT}-${PORT + 10} -Profile Any | Out-Null }`);
-      log('exclusions: Defender folder + firewall TCP ' + PORT + '-' + (PORT + 10));
+      ps('Add-MpPreference -ExclusionPath ' + psQuote(TARGET));
+      /* Firewall: Private profile ONLY (hospital LAN), single fixed port.
+         An existing Any-profile rule is tightened to Private. */
+      ps("if (Get-NetFirewallRule -DisplayName 'El-Nahas-Server' -ErrorAction SilentlyContinue) { " +
+         "Set-NetFirewallRule -DisplayName 'El-Nahas-Server' -Profile Private } else { " +
+         "New-NetFirewallRule -DisplayName 'El-Nahas-Server' -Direction Inbound -Action Allow -Protocol TCP -LocalPort " + PORT + " -Profile Private | Out-Null }");
+      log('exclusions: Defender folder + firewall TCP ' + PORT + ' (Private profile)');
     }
   } else {
     log('(non-Windows: shortcuts/task/firewall skipped)');
@@ -640,4 +680,4 @@ async function waitServer(from, to, ms) {
   return null;
 }
 
-module.exports = { runInstall, launchDetached, shortcutVbs, validateDir, suggestLocal, probeHello, waitServer, psEncoded, isElevated, elevateSelf };
+module.exports = { runInstall, launchDetached, shortcutVbs, validateDir, suggestLocal, probeHello, waitServer, psEncoded, psQuote, isElevated, elevateSelf };

@@ -105,14 +105,18 @@ function makeService(ctx) {
   function install(port) {
     if (!isWin) throw new Error('التشغيل التلقائي متاح على ويندوز بس');
     const winTask = require('./wintask.js');
-    /* 0.36.188p: نفس المهمة المخفية اللي المثبّت بيعملها — wscript + run-hidden.vbs */
-    const vbs = path.join(ROOT, 'run-hidden.vbs');
+    /* Task action = server exe directly (RestartOnFailure supervises the server,
+       not a wscript that exits immediately). The chosen port is persisted in the
+       task arguments AND data/service-port.json so a reboot keeps the same port. */
+    const portN = Math.floor(+port) || 0;
     try {
       const exe = process.pkg ? process.execPath
         : (fs.existsSync(path.join(ROOT, 'node.exe')) ? path.join(ROOT, 'node.exe') : process.execPath);
-      const args = process.pkg ? '--no-open --service' : '"server.js" --no-open --service';
-      fs.writeFileSync(vbs, '\ufeff' + winTask.hiddenVbs(exe, args), 'utf16le');
-      winTask.writeTaskXml(xmlFile, { vbs: vbs, workDir: ROOT });
+      let args = process.pkg ? '--no-open --service' : '"server.js" --no-open --service';
+      if (portN > 0 && portN < 65536) args += ' --port=' + portN;
+      winTask.writeTaskXml(xmlFile, { exe: exe, args: args, workDir: ROOT });
+      try { fs.writeFileSync(path.join(DATA, 'service-port.json'),
+        JSON.stringify({ port: portN || null, exe: exe, args: args, at: new Date().toISOString() }, null, 2), 'utf8'); } catch (_) {}
     } catch (e) { throw new Error('مش قادر أجهّز ملف المهمة: ' + (e && e.message)); }
     let first = '';
     try { sch(['/Create', '/TN', TASK, '/XML', xmlFile, '/F']); }
@@ -126,15 +130,39 @@ function makeService(ctx) {
       st = status();
     }
     if (st.installed !== true) throw new Error('المهمة اتعملت بس التحقق فشل: ' + (st.reason || 'مش معروف'));
-    log('service installed + verified: hidden task, cmd=', st.command || 'wscript');
-    return st;
+    log('service installed + verified: direct exe task, cmd=', st.command || '');
+    return Object.assign({}, st, { port: portN || null });
   }
 
   function remove() {
     if (!isWin) throw new Error('التشغيل التلقائي متاح على ويندوز بس');
-    try { sch(['/Delete', '/TN', TASK, '/F']); } catch (e) { log('service delete:', String(e.message).slice(0, 200)); }
-    log('service removed');
-    return status();
+    let err = '';
+    try { sch(['/End', '/TN', TASK]); } catch (_) {}
+    try { sch(['/Delete', '/TN', TASK, '/F']); } catch (e) { err = String((e && (e.stderr || e.message)) || '').slice(0, 200); log('service delete:', err); }
+    let st = status();
+    if (st.installed === true) {
+      /* Direct delete failed (usually permissions): try elevated, then VERIFY. */
+      log('service: trying elevated delete');
+      const ps1 = path.join(DATA, 'svc-remove.ps1');
+      const done = path.join(DATA, 'svc-remove.done');
+      try { fs.rmSync(done, { force: true }); } catch (_) {}
+      const q = v => "'" + String(v).replace(/'/g, "''") + "'";
+      const script = ["$ErrorActionPreference='SilentlyContinue'",
+        'schtasks /End /TN ' + TASK + ' | Out-Null',
+        'schtasks /Delete /TN ' + TASK + ' /F | Out-Null',
+        "if ($LASTEXITCODE -eq 0) { 'OK' | Set-Content -LiteralPath " + q(done) + " -Encoding ASCII }",
+        "else { ('ERR ' + $LASTEXITCODE) | Set-Content -LiteralPath " + q(done) + ' -Encoding ASCII }'].join('\r\n');
+      try {
+        fs.writeFileSync(ps1, '\ufeff' + script, 'utf8');
+        const psCmd = "Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File'," + q(ps1) + ')';
+        execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], { windowsHide: true, timeout: 180000 });
+      } catch (e) { err = String((e && e.message) || '').slice(0, 200); }
+      st = status();
+    }
+    const removed = st.installed === false;
+    log('service remove verified=' + removed + (err ? ' err=' + err : ''));
+    /* Honest result: never claim removal that verification cannot confirm. */
+    return Object.assign({}, st, { removed: removed, error: removed ? '' : (err || st.reason || 'المهمة لسه موجودة — شيلها بصلاحية مسؤول') });
   }
 
   return { status, install, remove, isWin, TASK, assessTaskXml };

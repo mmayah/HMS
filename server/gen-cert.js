@@ -27,8 +27,14 @@ for (const k of Object.keys(os.networkInterfaces())) {
   }
 }
 const extra = process.argv.find(a => /^\d+\.\d+\.\d+\.\d+$/.test(a));
-if (extra && !ips.includes(extra)) ips.push(extra);
-const san = ['DNS:localhost', 'IP:127.0.0.1'].concat(ips.map(ip => 'IP:' + ip)).join(',');
+if (extra) {
+  if (!extra.split('.').every(o => +o >= 0 && +o <= 255)) { console.error('عنوان IP غير صالح: ' + extra); process.exit(2); }
+  if (!ips.includes(extra)) ips.push(extra);
+}
+const extraHost = process.argv.find(a => /^--host=/.test(a));
+const hostSan = extraHost ? extraHost.slice(7).trim() : '';
+if (hostSan && !/^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(hostSan)) { console.error('اسم مضيف غير صالح: ' + hostSan); process.exit(2); }
+const san = ['DNS:localhost', 'IP:127.0.0.1'].concat(hostSan ? ['DNS:' + hostSan] : []).concat(ips.map(ip => 'IP:' + ip)).join(',');
 
 function tryOpenssl() {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
@@ -64,6 +70,13 @@ try {
   process.exit(1);
 }
 try { fs.chmodSync(keyF, 0o600); } catch (_) {}
+if (process.platform === 'win32') {
+  /* Windows ignores chmod: restrict the private key with icacls instead. */
+  try {
+    execFileSync('icacls', [keyF, '/inheritance:r', '/grant:r', 'SYSTEM:F', 'Administrators:F'],
+      { stdio: 'ignore', windowsHide: true, timeout: 30000 });
+  } catch (_) { console.log('!! تحذير: مش قادر أقفل صلاحيات ملف المفتاح بـicacls — اقفله يدويًا'); }
+}
 const cert = new crypto.X509Certificate(fs.readFileSync(certF, 'utf8'));
 console.log('✔ اتولدت شهادة HTTPS محلية');
 console.log('  cert: ' + certF);

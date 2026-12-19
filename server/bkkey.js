@@ -33,21 +33,28 @@ function makeKeys(dir) {
   let cache = null;
   function read() {
     if (cache) return cache;
-    try {
-      const raw = JSON.parse(fs.readFileSync(F, 'utf8'));
-      if (raw && raw.dpapi) {
-        const plain = dpapi.unprotectMachine(raw.dpapi);
-        if (!plain) throw new Error('مفتاح النسخ محمي بـDPAPI ومش بيتفك على الجهاز ده — استخدم مفتاح الاسترجاع الورقي');
-        const j = JSON.parse(plain);
-        if (j && Array.isArray(j.keys) && j.keys.length) { cache = j; return cache; }
-      } else if (raw && Array.isArray(raw.keys) && raw.keys.length) {
-        cache = raw;
-        try { write(cache); } catch (e) { }   /* ترحيل النص الصريح القديم لصيغة محمية */
-        return cache;
-      }
-    } catch (e) { if (/DPAPI/.test(e.message)) throw e; }
-    cache = { ver: 1, primary: '', shown: false, keys: [] };
-    return cache;
+    /* Missing file = first run (ensure() creates a key). An EXISTING but corrupt
+       file fails CLOSED: silently regenerating would orphan every existing
+       backup and overwrite the only copy of the old key. */
+    if (!fs.existsSync(F)) { cache = { ver: 1, primary: '', shown: false, keys: [] }; return cache; }
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(F, 'utf8')); }
+    catch (e) { throw new Error('ملف مفتاح النسخ الاحتياطية تالف (' + F + ') — مش هولّد مفتاح جديد فوقه. رجّع الملف من نسخة أو استخدم مفتاح الاسترجاع الورقي'); }
+    const valid = j => j && Array.isArray(j.keys) && j.keys.length &&
+      j.keys.every(k => k && typeof k.pass === 'string' && k.pass.length >= 16);
+    if (raw && raw.dpapi) {
+      const plain = dpapi.unprotectMachine(raw.dpapi);
+      if (!plain) throw new Error('مفتاح النسخ محمي بـDPAPI ومش بيتفك على الجهاز ده — استخدم مفتاح الاسترجاع الورقي');
+      let j; try { j = JSON.parse(plain); } catch (e) { throw new Error('ملف مفتاح النسخ الاحتياطية تالف بعد فك DPAPI — مش هولّد مفتاح جديد فوقه'); }
+      if (!valid(j)) throw new Error('ملف مفتاح النسخ الاحتياطية ناقص/تالف — مش هولّد مفتاح جديد فوقه');
+      cache = j; return cache;
+    }
+    if (valid(raw)) {
+      cache = raw;
+      try { write(cache); } catch (e) { }   /* ترحيل النص الصريح القديم لصيغة محمية */
+      return cache;
+    }
+    throw new Error('ملف مفتاح النسخ الاحتياطية تالف أو فاضي (' + F + ') — مش هولّد مفتاح جديد فوقه. رجّع الملف من نسخة أو استخدم مفتاح الاسترجاع الورقي');
   }
   function write(j) {
     cache = j;

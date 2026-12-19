@@ -29,6 +29,9 @@ function alive(pid) { if (!pid) return false; try { process.kill(pid, 0); return
 
 function copyTree(src, dst, tries) {
   tries = tries === undefined ? 20 : tries;
+  /* Containment: never write outside the install root, never touch data/. */
+  const _dstN = path.normalize(dst), _rootN = path.normalize(ROOT);
+  if (_dstN !== _rootN && !_dstN.startsWith(_rootN + path.sep)) throw new Error('copy target escapes install root: ' + dst);
   fs.mkdirSync(dst, { recursive: true });
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
     if (SKIP.includes(e.name)) continue;

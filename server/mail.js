@@ -86,7 +86,16 @@ function dotStuff(body) {
 }
 
 /* ---------- بناء الرسالة ---------- */
+/* CRLF/header injection guard: every value that lands in a header or an SMTP
+   command is validated before a socket is opened. */
+const _noCrlf = v => !/[\r\n]/.test(String(v == null ? '' : v));
+const _emailOk = v => _noCrlf(v) && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(String(v || '').trim());
 function buildMessage(o) {
+  if (!_emailOk(o.from) || !_noCrlf(o.subject) || !_noCrlf(o.fromName || '')) throw new Error('invalid mail header');
+  for (const rc of String(o.to || '').split(/[,;]/)) if (rc.trim() && !_emailOk(rc.trim())) throw new Error('invalid recipient');
+  for (const a of (o.attachments || [])) {
+    if (!_noCrlf(a.filename) || /["\\]/.test(String(a.filename || ''))) throw new Error('invalid attachment filename');
+  }
   const bnd = 'nh_' + crypto.randomBytes(10).toString('hex');
   const fromName = o.fromName || 'El-Nahas Server';
   const head = [
@@ -128,6 +137,11 @@ async function sendMail(cfg, msg) {
   const pass = String(cfg.pass || '');
   if (!user || !pass) return { ok: false, err: 'missing username or app password' };
   if (!msg.to) return { ok: false, err: 'missing recipient' };
+  if (!_noCrlf(host) || /\s/.test(host) || !_emailOk(user) || !_noCrlf(msg.subject || '') || !_noCrlf(cfg.fromName || ''))
+    return { ok: false, err: 'invalid mail settings (CRLF/header injection refused)' };
+  for (const rc of String(msg.to).split(/[,;]/)) {
+    if (rc.trim() && !_emailOk(rc.trim())) return { ok: false, err: 'invalid recipient: ' + rc.trim().slice(0, 60) };
+  }
   let sock = null, c = null;
   try {
     sock = await connect(host, port, secure, 25000);
@@ -135,7 +149,8 @@ async function sendMail(cfg, msg) {
     let r = await c.read(25000);
     if (r.code !== 220) throw new Error('greeting: ' + r.lines.join(' '));
 
-    c.write('EHLO ' + (os.hostname() || 'nahhas') + '\r\n');
+    const _ehlo = String(os.hostname() || 'nahhas').replace(/[^A-Za-z0-9._-]/g, '') || 'nahhas';
+    c.write('EHLO ' + _ehlo + '\r\n');
     r = await c.read();
     let caps = r.lines.join('\n').toUpperCase();
 
@@ -147,7 +162,7 @@ async function sendMail(cfg, msg) {
       const plain = c.sock;
       sock = await upgradeTls(plain, host);
       c = makeConn(sock);
-      c.write('EHLO ' + (os.hostname() || 'nahhas') + '\r\n');
+      c.write('EHLO ' + _ehlo + '\r\n');
       r = await c.read();
       caps = r.lines.join('\n').toUpperCase();
     }

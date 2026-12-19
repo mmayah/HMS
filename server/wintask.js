@@ -22,6 +22,13 @@ function buildXml(o) {
   const vbs = o.vbs || '';
   const wd = o.workDir || '';
   const user = o.user || userId();
+  /* Preferred: task action IS the server exe, so RestartOnFailure actually
+     supervises the server. The old wscript action exited instantly (detached
+     launch), making RestartOnFailure dead and crashes permanent until reboot.
+     SYSTEM/boot session has no visible console, so no VBS hiding is needed.
+     vbs form kept only for legacy callers. */
+  const cmd = o.exe ? String(o.exe) : 'wscript.exe';
+  const args = o.exe ? String(o.args || '--no-open --service') : ('"' + vbs + '"');
   return '<?xml version="1.0" encoding="UTF-16"?>\n'
     + '<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
     + '  <RegistrationInfo><Author>El-Nahas</Author><Description>El Nahas Hospital Server (hidden)</Description></RegistrationInfo>\n'
@@ -42,8 +49,8 @@ function buildXml(o) {
     + '    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>\n'
     + '  </Settings>\n'
     + '  <Actions Context="Author"><Exec>\n'
-    + '    <Command>wscript.exe</Command>\n'
-    + '    <Arguments>"' + esc(vbs) + '"</Arguments>\n'
+    + '    <Command>' + esc(cmd) + '</Command>\n'
+    + '    <Arguments>' + esc(args) + '</Arguments>\n'
     + '    <WorkingDirectory>' + esc(wd) + '</WorkingDirectory>\n'
     + '  </Exec></Actions>\n'
     + '</Task>\n';
@@ -63,7 +70,16 @@ function hiddenVbs(exe, args) {
     'sh.CurrentDirectory = app',
     'exe = ' + q(exe),
     'If Not fso.FileExists(exe) Then WScript.Quit 1',
-    'sh.Run q(exe) & " ' + String(args || '--no-open --service') + '", 0, False',
+    "' Supervise: wait for the server and restart it on crash (backoff to 60s).",
+    "' Exit code 0 = intentional stop/update handoff, do not restart.",
+    'Dim code, waitMs',
+    'waitMs = 5000',
+    'Do',
+    '  code = sh.Run(q(exe) & " ' + String(args || '--no-open --service') + '", 0, True)',
+    '  If code = 0 Then Exit Do',
+    '  WScript.Sleep waitMs',
+    '  If waitMs < 60000 Then waitMs = waitMs * 2',
+    'Loop',
     ''
   ].join('\r\n');
 }

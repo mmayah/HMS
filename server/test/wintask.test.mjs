@@ -12,8 +12,15 @@ ok('no LogonTrigger (detached VBS would allow duplicate on logon)', !/LogonTrigg
 ok('SYSTEM principal S-1-5-18 ServiceAccount', xml.includes('<UserId>S-1-5-18</UserId>') && xml.includes('<LogonType>ServiceAccount</LogonType>'));
 ok('RestartOnFailure kept', /<RestartOnFailure><Interval>PT1M<\/Interval><Count>999<\/Count>/.test(xml));
 ok('IgnoreNew + StartWhenAvailable kept', xml.includes('IgnoreNew') && xml.includes('<StartWhenAvailable>true</StartWhenAvailable>'));
-ok('hidden wscript action', xml.includes('<Command>wscript.exe</Command>') && xml.includes('run-hidden.vbs'));
-ok('hidden VBS launches detached hidden', hiddenVbs('C:\\ElNahas\\node.exe', '"server.js" --no-open --service').includes(', 0, False'));
+ok('hidden wscript action (legacy vbs form)', xml.includes('<Command>wscript.exe</Command>') && xml.includes('run-hidden.vbs'));
+const vbs = hiddenVbs('C:\\ElNahas\\node.exe', '"server.js" --no-open --service');
+ok('hidden VBS waits and restarts on crash', vbs.includes(', 0, True') && /Do[\s\S]*Loop/.test(vbs) && vbs.includes('WScript.Sleep'));
+ok('hidden VBS stops on clean exit (update handoff)', vbs.includes('If code = 0 Then Exit Do'));
+/* Direct exe action: RestartOnFailure supervises the server itself */
+const xmlExe = buildXml({ exe: 'C:\\ElNahas\\ElNahas-Server.exe', args: '--no-open --service --port=8080', workDir: 'C:\\ElNahas' });
+ok('direct exe action (no wscript)', xmlExe.includes('<Command>C:\\ElNahas\\ElNahas-Server.exe</Command>') && !xmlExe.includes('wscript'));
+ok('direct exe persists port in args', xmlExe.includes('--port=8080'));
+ok('direct exe keeps BootTrigger+RestartOnFailure', /<BootTrigger>/.test(xmlExe) && /RestartOnFailure/.test(xmlExe));
 
 const svc = makeService({ ROOT: '/tmp', DATA: '/tmp', log: () => {} });
 const exists = () => true;
@@ -27,6 +34,8 @@ const missing = svc.assessTaskXml(xml, () => false);
 ok('status: missing VBS file not installed', missing.installed === false && /مش موجود/.test(missing.reason));
 const none = svc.assessTaskXml('<Task></Task>', exists);
 ok('status: empty task not installed', none.installed === false);
+const exeAssess = svc.assessTaskXml(xmlExe, exists);
+ok('status: direct exe boot task installed', exeAssess.installed === true && /ElNahas-Server\.exe/.test(exeAssess.command));
 
 console.log(`\nwintask: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -11,7 +11,6 @@ const https = require('https');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const REPO = 'mmayah/salesflow';
 
 /* ---------- هوية المنتج ----------
    نفس ملفات التحديث بتشتغل مع أكتر من منتج (العيادة، المستشفى…).
@@ -28,6 +27,12 @@ function loadProduct() {
   return p;
 }
 const PRODUCT = loadProduct();
+/* HMS updates come from the HMS repo (product.json may override with "repo").
+   The old hardcoded salesflow repo would have offered the wrong product.
+   NOTE (signing): no offline signing key exists yet, so authenticity rests on
+   GitHub TLS + the release asset SHA-256 digest + the stable.txt marker.
+   Deferred: detached signature verification once an offline key is provisioned. */
+const REPO = String(PRODUCT.repo || 'mmayah/HMS');
 const esc_re = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /* 0.36.187: أكتر من بادئة مقبولة للتاج — القديمة (nahhas-server-) والجديدة (v).
    ده اللي خلّى التحديث مايشوفش نسخ 0.36 خالص: product.json كان بيقول nahhas-server-
@@ -81,12 +86,20 @@ function vcmp(a, b) {
   return 0;
 }
 
+function _redirectOk(from, to) {
+  try {
+    const a = new URL(from), b = new URL(to, from);
+    if (a.protocol === 'https:' && b.protocol !== 'https:') return false;
+    return true;
+  } catch (_) { return false; }
+}
 function getJson(url, hops) {
   hops = hops || 0;
   return new Promise((resolve, reject) => {
     const mod = String(url).startsWith('http://') ? http : https;
     const req = mod.get(url, { headers: { 'User-Agent': PRODUCT.userAgent || 'instinct-server', 'Accept': 'application/vnd.github+json' } }, res => {
       if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location && hops < 5) {
+        if (!_redirectOk(url, res.headers.location)) { res.resume(); return reject(new Error('redirect downgrade refused')); }
         res.resume(); return resolve(getJson(res.headers.location, hops + 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
@@ -107,6 +120,7 @@ function getText(url, hops) {
     const mod = String(url).startsWith('http://') ? http : https;
     const req = mod.get(url, { headers: { 'User-Agent': PRODUCT.userAgent || 'instinct-server', 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' } }, res => {
       if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location && hops < 5) {
+        if (!_redirectOk(url, res.headers.location)) { res.resume(); return reject(new Error('redirect downgrade refused')); }
         res.resume(); return resolve(getText(res.headers.location, hops + 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
@@ -127,6 +141,7 @@ function download(url, dest, expectSize, expectSha, hops) {
     const part = dest + '.part';
     const req = mod.get(url, { headers: { 'User-Agent': PRODUCT.userAgent || 'instinct-server' } }, res => {
       if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location && hops < 5) {
+        if (!_redirectOk(url, res.headers.location)) { res.resume(); return reject(new Error('redirect downgrade refused')); }
         res.resume(); return resolve(download(res.headers.location, dest, expectSize, expectSha, hops + 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
@@ -159,6 +174,7 @@ function unzip(zipFile, outDir) {
   }
   if (eocd < 0) throw new Error('zip not valid');
   const count = buf.readUInt16LE(eocd + 10);
+  if (count > 20000) throw new Error('zip has too many files');
   let off = buf.readUInt32LE(eocd + 16);
   const files = 0;
   fs.mkdirSync(outDir, { recursive: true });
@@ -175,17 +191,20 @@ function unzip(zipFile, outDir) {
     const name = buf.toString('utf8', off + 46, off + 46 + nlen).replace(/\\/g, '/');
     off += 46 + nlen + elen + clen;
     if (!name || name.endsWith('/')) continue;
-    if (name.includes('..')) throw new Error('zip path not allowed');
+    if (name.includes('..') || name.startsWith('/') || /^[a-zA-Z]:/.test(name)) throw new Error('zip path not allowed: ' + name);
+    if (usize > 512 * 1024 * 1024) throw new Error('zip entry too big: ' + name);
     const lnlen = buf.readUInt16LE(lho + 26);
     const lelen = buf.readUInt16LE(lho + 28);
     const start = lho + 30 + lnlen + lelen;
     const raw = buf.subarray(start, start + csize);
     let data;
     if (method === 0) data = raw;
-    else if (method === 8) data = zlib.inflateRawSync(raw);
+    else if (method === 8) data = zlib.inflateRawSync(raw, { maxOutputLength: 512 * 1024 * 1024 });
     else throw new Error('zip method ' + method);
     if (usize && data.length !== usize) throw new Error('zip size ' + name);
-    const dst = path.join(outDir, name);
+    const dst = path.normalize(path.join(outDir, name));
+    const _root = path.normalize(outDir);
+    if (dst !== _root && !dst.startsWith(_root + path.sep)) throw new Error('zip path escapes target: ' + name);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.writeFileSync(dst, data);
     made++;
@@ -231,6 +250,19 @@ function readZipVersion(file) {
   }
 }
 
+/* Pick the update asset: packaged exe -> setup exe; engine already installed ->
+   the small -app.zip; otherwise the -full.zip. Exported for tests. */
+function pickAsset(assets, opts) {
+  opts = opts || {};
+  const all = assets || [];
+  const zips = all.filter(a => ASSETRE.test(String(a.name || '')));
+  const fullA = zips.find(a => /-full\.zip$/i.test(String(a.name || '')));
+  const appA = zips.find(a => /-app\.zip$/i.test(String(a.name || '')));
+  const setupA = all.find(a => SETUPRE.test(String(a.name || '')));
+  if (opts.pkg) return setupA || null;
+  if (opts.engine && appA) return appA;
+  return fullA || appA || zips[0] || null;
+}
 function makeUpdater(ctx) {
   const { ROOT, DATA, APP_VER, log } = ctx;
   const UPD = path.join(DATA, 'update');
@@ -288,19 +320,16 @@ function makeUpdater(ctx) {
     const txt = await getText(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now());
     const vers = new Set(String(txt).match(/\d+\.\d+\.\d+/g) || []);
     if (!vers.size) return null;
-    const zips = assets.filter(a => ASSETRE.test(String(a.name || '')));
-    const fullA = zips.find(a => /-full\.zip$/i.test(String(a.name || '')));
-    const appA = zips.find(a => /-app\.zip$/i.test(String(a.name || '')) && !/-full\.zip$/i.test(String(a.name || '')));
     /* 0.36.99: لو المحرك موجود عند المستخدم نزّل ملف الكود بس بدل الكامل */
-    const pick = (enginePresent() && appA) ? appA : (fullA || appA || zips[0]);
+    const pick = pickAsset(assets, { engine: enginePresent(), pkg: !!process.pkg });
     if (!pick) return null;
-    const m = ASSETRE.exec(String(pick.name || ''));
+    const m = ASSETRE.exec(String(pick.name || '')) || SETUPRE.exec(String(pick.name || ''));
     const ver = (m && m[1]) || '';
     if (!ver || !vers.has(ver)) return null;
     return {
       current: APP_VER, latest: ver, newer: vcmp(ver, APP_VER) > 0, stable: true,
       url: pick.browser_download_url, size: pick.size,
-      kind: /-app\.zip$/i.test(String(pick.name || '')) ? 'app' : 'full',
+      kind: /\.exe$/i.test(String(pick.name || '')) ? 'exe' : (/-app\.zip$/i.test(String(pick.name || '')) ? 'app' : 'full'),
       digest: pick.digest ? String(pick.digest).replace(/^sha256:/, '') : '',
       notes: String(rel.body || '').slice(0, 1200), at: rel.published_at || '',
       stableAt: rel.published_at || '', source: 'fixed'
@@ -331,13 +360,9 @@ function makeUpdater(ctx) {
       const m = TAGRE.exec(String(r.tag_name || ''));
       if (!m) continue;
       const allA = (r.assets || []);
-      const assets = allA.filter(a => ASSETRE.test(String(a.name || '')));
-      const fullA = assets.find(a => /-full\.zip$/i.test(String(a.name || '')));
-      const appA = assets.find(a => /-app\.zip$/i.test(String(a.name || '')));
-      const setupA = allA.find(a => SETUPRE.test(String(a.name || '')));
       /* 0.36.99: لو المحرك موجود عند المستخدم نزّل ملف الكود بس (~1.6 ميجا) بدل الكامل (23 ميجا).
          0.36.188e: في النسخة المحزومة (exe) الكود جوّه الملف — التحديث = تبديل الـEXE نفسه. */
-      const asset = process.pkg ? setupA : ((enginePresent() && appA) ? appA : (fullA || assets[0]));
+      const asset = pickAsset(allA, { engine: enginePresent(), pkg: !!process.pkg });
       rels.push({ ver: m[1], rel: r, asset: asset });
     }
     if (!rels.length) throw new Error('مفيش إصدارات للبرنامج على GitHub (لا ريلز ' + FIXED_TAG + ' ولا ريلز بالتاج ' + PREFIXES.join(' / ') + 'X.Y.Z)');
@@ -403,7 +428,9 @@ function makeUpdater(ctx) {
         }
         info.latest = info.ver;
       } else {
-        info = last && vcmp(last.latest, APP_VER) > 0 ? last : await check();
+        /* Re-check stable at apply time: a cached check could offer a version
+           whose stable marker was withdrawn hours ago. */
+        info = await check();
         if (!info.newer) throw new Error('انت على آخر إصدار (' + APP_VER + ')');
         if (!info.url) throw new Error('ملف التحديث مش موجود في الإصدار الجديد');
       }
@@ -458,6 +485,8 @@ function makeUpdater(ctx) {
         const hit = subs.map(e => path.join(stage, e.name)).find(d => fs.existsSync(path.join(d, 'package.json')));
         if (hit) root = hit;
       }
+      /* An update zip must never carry data/ — drop it before anything is applied. */
+      try { fs.rmSync(path.join(root, 'data'), { recursive: true, force: true }); } catch (_) {}
       const pkgF = path.join(root, 'package.json');
       if (!fs.existsSync(pkgF)) throw new Error('الملف اللي اتنزل مش نسخة برنامج صحيحة');
       const pkg = JSON.parse(fs.readFileSync(pkgF, 'utf8').replace(/^\uFEFF/, ''));
@@ -545,4 +574,4 @@ function makeUpdater(ctx) {
   return { check, apply, rollback, isBusy: () => busy, UPD };
 }
 
-module.exports = { makeUpdater, vcmp, unzip, readZipVersion };
+module.exports = { makeUpdater, vcmp, unzip, readZipVersion, pickAsset, REPO };

@@ -10,6 +10,30 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* Health-check the NEW exe before the old one is deleted: poll /api/hello until
+   it answers as our product (and, when known, the target version). */
+function healthCheck(port, wantVer, timeoutMs) {
+  const http = require('http');
+  const t0 = Date.now();
+  return new Promise(resolve => {
+    const attempt = () => {
+      const req = http.get({ host: '127.0.0.1', port: port, path: '/api/hello', timeout: 1500 }, res => {
+        let b = ''; res.setEncoding('utf8');
+        res.on('data', d => { b += d; if (b.length > 4000) req.destroy(); });
+        res.on('end', () => {
+          let ok = false;
+          try { const j = JSON.parse(b); ok = !!(j && j.app === 'nahhas-server' && (!wantVer || wantVer === '?' || String(j.ver) === String(wantVer))); } catch (_) {}
+          if (ok) return resolve(true);
+          if (Date.now() - t0 > timeoutMs) return resolve(false);
+          setTimeout(attempt, 700);
+        });
+      });
+      req.on('timeout', () => { req.destroy(); if (Date.now() - t0 > timeoutMs) resolve(false); else setTimeout(attempt, 700); });
+      req.on('error', () => { if (Date.now() - t0 > timeoutMs) resolve(false); else setTimeout(attempt, 700); });
+    };
+    attempt();
+  });
+}
 const NO_SPAWN = process.env.NH_NO_SPAWN === '1';   /* للاختبار بس: من غير ما يشغّل النسخة الجديدة */
 
 function alive(pid) { if (!pid || pid <= 0) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
@@ -46,6 +70,9 @@ module.exports.run = async function (argv) {
   const oldName = path.join(ROOT, '.update-old-' + Date.now() + '.exe');
   try {
     if (!fs.existsSync(NEWEXE)) throw new Error('الملف الجديد مش موجود: ' + NEWEXE);
+    const _mz = Buffer.alloc(2);
+    { const fd = fs.openSync(NEWEXE, 'r'); fs.readSync(fd, _mz, 0, 2, 0); fs.closeSync(fd); }
+    if (_mz.toString('latin1') !== 'MZ') throw new Error('الملف الجديد مش ملف تنفيذي صالح');
     const want = fs.statSync(NEWEXE).size;
     fs.copyFileSync(NEWEXE, staged);
     if (fs.statSync(staged).size !== want) throw new Error('نسخة الملف الجديد ناقصة');
@@ -74,12 +101,27 @@ module.exports.run = async function (argv) {
       ch.on('error', e => log('spawn new exe failed: ' + e.message));
       ch.unref();
       newPid = ch.pid;
-      log('new version started pid ' + newPid);
+      log('new version started pid ' + newPid + ' — health-checking before old exe is deleted');
+      const healthy = await healthCheck(PORT, TO, 45000);
+      if (!healthy) {
+        log('!! new exe FAILED health check — restoring old exe');
+        try { process.kill(newPid); } catch (_) {}
+        await sleep(1500);
+        const badName = path.join(ROOT, '.update-bad-' + Date.now() + '.exe');
+        try { fs.renameSync(CUR, badName); } catch (_) {}
+        fs.renameSync(oldName, CUR);
+        const ch2 = spawn(CUR, ['--port=' + PORT], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+        ch2.unref();
+        writeResult({ ok: false, from: FROM, to: TO, at: new Date().toISOString(), mode: 'exe', error: 'new exe failed health check — old version restored', badExe: badName });
+        try { fs.unlinkSync(NEWEXE); } catch (_) {}
+        return 1;
+      }
+      log('new exe healthy');
     } else { log('NO_SPAWN: skipped starting the new exe'); }
     writeResult({ ok: true, from: FROM, to: TO, at: new Date().toISOString(), mode: 'exe', pid: newPid });
 
-    await sleep(NO_SPAWN ? 200 : 12000);
-    try { fs.unlinkSync(oldName); log('old exe deleted'); } catch (e) { log('old exe delete later: ' + e.message); }
+    await sleep(NO_SPAWN ? 200 : 1000);
+    try { fs.unlinkSync(oldName); log('old exe deleted (after health check)'); } catch (e) { log('old exe delete later: ' + e.message); }
     try { fs.unlinkSync(NEWEXE); } catch (_) { }
     return 0;
   } catch (e) {

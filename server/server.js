@@ -50,6 +50,26 @@ const PORT0 = +(PORT_ARG || process.env.PORT || 8080);
 const OPEN_BROWSER = !process.argv.includes('--no-open');
 
 fs.mkdirSync(DATA, { recursive: true });
+/* HMS audit fix: log + bkkey defined before auto-restore/DB-open — both were TDZ
+   references there (log in the DB-open catch crashed the crash-recovery path itself,
+   and bkkey in AUTORESTORE silently skipped every encrypted backup candidate). */
+const LOGF = path.join(DATA, 'log.txt');
+const asciiOnly = s => String(s).replace(/[^\x20-\x7E\r\n\t]/g, '?');
+const log = (...a) => {
+  const line = '[' + new Date().toLocaleTimeString('en-GB') + '] ' + a.map(x => (x && x.message) ? x.message : String(x)).join(' ');
+  try { fs.appendFileSync(LOGF, line + '\n', 'utf8'); } catch (_) {}
+  console.log(asciiOnly(line));
+};
+/* Corrupt backup-key file fails CLOSED (bkkey throws): backups refuse to seal/open,
+   but the server still starts so hospital data stays reachable. Never silently regen. */
+let bkkey;
+try { bkkey = require('./bkkey.js').makeKeys(DATA); bkkey.status(); }
+catch (e) {
+  log('!! BACKUP KEY UNUSABLE: ' + e.message + ' — backups disabled until the key file/recovery key is restored');
+  const _err = () => { throw new Error('مفتاح النسخ الاحتياطية تالف — النسخ متوقفة لحد ما يتصلح ملف المفتاح أو مفتاح الاسترجاع'); };
+  bkkey = { status: () => ({ exists: false, error: e.message, count: 0 }), showOnce: () => ({ ok: false, error: e.message }),
+    regen: _err, passes: () => [], seal: _err, open: () => null, isEnc: require('./bk.js').isEnc };
+}
 let DBF = path.join(DATA, 'nahhas.db');
 /* 0.36.91: «افتح القاعدة دي» بيسجّل مسار القاعدة — السيرفر يفتحها مكان قاعدة فولدره بدون نسخ ولا لمس أي ملف */
 try {
@@ -77,7 +97,7 @@ try {
           }
         }
       } catch (_) { }
-      cands.sort().reverse();
+      cands.sort((x, y) => { try { return fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs; } catch (_) { return 0; } });
       for (const q of cands) {
         const c = dbCountsOf(q);
         if (!c || c.rows < +exp.rows) continue;
@@ -102,7 +122,7 @@ function dbHeaderOk() {
 }
 function restoreFromNewestBackup(why) {
   try {
-    const cands = fs.readdirSync(path.join(DATA, 'backups')).filter(f => /^(nahhas-\d{4}-\d{2}-\d{2}\.db|startup-\d{4}-\d{2}-\d{2}-\d+)\.db\.nhbak$/.test(f))
+    const cands = fs.readdirSync(path.join(DATA, 'backups')).filter(f => /^(nahhas-\d{4}-\d{2}-\d{2}|startup-\d{4}-\d{2}-\d{2}-\d+|hour-\d{4}-\d{2}-\d{2}-\d{6})\.db\.nhbak$/.test(f))
       .map(f => ({ f: f, m: fs.statSync(path.join(DATA, 'backups',  f)).mtimeMs })).sort((a, b) => b.m - a.m);
     for (const c of cands) {
       const plain = require('./bkkey.js').makeKeys(DATA).open(fs.readFileSync(path.join(DATA, 'backups',  c.f)));
@@ -123,7 +143,18 @@ function restoreFromNewestBackup(why) {
   return null;
 }
 let _recovered = null;
-if (!dbHeaderOk()) { _recovered = restoreFromNewestBackup('header-bad'); }
+/* HMS audit fix: a failed integrity check (read-only, below) leaves this marker and
+   restarts; the restore happens HERE, before the DB is opened — never by copying a
+   backup over a live WAL. Marker is consumed either way so we cannot restart-loop. */
+try {
+  const _im = path.join(DATA, 'integrity-restore.json');
+  if (fs.existsSync(_im)) {
+    fs.rmSync(_im, { force: true });
+    _recovered = restoreFromNewestBackup('integrity-check');
+    if (!_recovered) log('!! integrity restore: no usable backup found — starting with current DB, health will report NOT ok');
+  }
+} catch (e) { log('integrity restore failed: ' + e.message); }
+if (!dbHeaderOk()) { _recovered = _recovered || restoreFromNewestBackup('header-bad'); }
 let db;
 try { db = new DatabaseSync(DBF); }
 catch (e) {
@@ -160,6 +191,32 @@ db.exec(`CREATE TABLE IF NOT EXISTS sess_dev(tok TEXT PRIMARY KEY,fp TEXT,at TEX
 db.exec(`CREATE TABLE IF NOT EXISTS admin_bind(u TEXT PRIMARY KEY,fp TEXT,at TEXT)`);
 db.exec(`CREATE TABLE IF NOT EXISTS devices(slot INTEGER PRIMARY KEY,at TEXT NOT NULL,note TEXT)`);
 db.exec(`CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT,u TEXT,kind TEXT,detail TEXT)`);
+/* HMS delta sync: trigger-fed change log. Every rec write (save, ei issue, site,
+   invoice-number fix, direct SQL) and every cfg/govs/_id meta write lands here in
+   the SAME transaction, so a client cursor can never skip a committed change.
+   Restore sets meta chgOff (triggers pause), clears chg and bumps the epoch, which
+   forces every client back to a full state. Pruned to 7 days / 200k rows. */
+db.exec(`CREATE TABLE IF NOT EXISTS chg(seq INTEGER PRIMARY KEY AUTOINCREMENT,coll TEXT NOT NULL,id INTEGER NOT NULL,kind TEXT NOT NULL,json TEXT,at INTEGER NOT NULL DEFAULT 0)`);
+db.exec(`CREATE INDEX IF NOT EXISTS chg_at ON chg(at)`);
+db.exec(`CREATE TRIGGER IF NOT EXISTS chg_rec_i AFTER INSERT ON rec
+  WHEN NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
+  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES(NEW.coll,NEW.id,'up',NEW.json,CAST(strftime('%s','now') AS INTEGER)*1000); END`);
+db.exec(`CREATE TRIGGER IF NOT EXISTS chg_rec_u AFTER UPDATE ON rec
+  WHEN NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
+  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES(NEW.coll,NEW.id,'up',NEW.json,CAST(strftime('%s','now') AS INTEGER)*1000); END`);
+db.exec(`CREATE TRIGGER IF NOT EXISTS chg_rec_d AFTER DELETE ON rec
+  WHEN NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
+  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES(OLD.coll,OLD.id,'del',NULL,CAST(strftime('%s','now') AS INTEGER)*1000); END`);
+db.exec(`CREATE TRIGGER IF NOT EXISTS chg_meta_i AFTER INSERT ON meta
+  WHEN NEW.k IN ('cfg','govs','_id') AND NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
+  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES('meta',0,'meta',json_object('k',NEW.k,'v',NEW.v),CAST(strftime('%s','now') AS INTEGER)*1000); END`);
+db.exec(`CREATE TRIGGER IF NOT EXISTS chg_meta_u AFTER UPDATE ON meta
+  WHEN NEW.k IN ('cfg','govs','_id') AND NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
+  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES('meta',0,'meta',json_object('k',NEW.k,'v',NEW.v),CAST(strftime('%s','now') AS INTEGER)*1000); END`);
+db.exec(`CREATE TRIGGER IF NOT EXISTS chg_meta_d AFTER DELETE ON meta
+  WHEN OLD.k IN ('cfg','govs','_id') AND NOT EXISTS (SELECT 1 FROM meta WHERE k='chgOff')
+  BEGIN INSERT INTO chg(coll,id,kind,json,at) VALUES('meta',0,'meta',json_object('k',OLD.k,'v',NULL),CAST(strftime('%s','now') AS INTEGER)*1000); END`);
+try { db.exec(`INSERT INTO meta(k,v) SELECT 'chgEpoch','"'||hex(randomblob(8))||'"' WHERE NOT EXISTS (SELECT 1 FROM meta WHERE k='chgEpoch')`); } catch (_) {}
 /* HMS hardening migrations */
 try { db.exec("ALTER TABLE dev_reg ADD COLUMN status TEXT DEFAULT 'approved'"); } catch (_) {}
 try { db.exec('ALTER TABLE sessions ADD COLUMN last INTEGER DEFAULT 0'); } catch (_) {}
@@ -172,14 +229,6 @@ const tx = fn => {
   catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
 };
 const nowISO = () => new Date().toISOString();
-/* الكونسول على ويندوز بيفضل ASCII — بنطبع إنجليزي بس، والنص الكامل (بالعربي) بيتكتب في data\log.txt */
-const LOGF = path.join(DATA, 'log.txt');
-const asciiOnly = s => String(s).replace(/[^\x20-\x7E\r\n\t]/g, '?');
-const log = (...a) => {
-  const line = '[' + new Date().toLocaleTimeString('en-GB') + '] ' + a.map(x => (x && x.message) ? x.message : String(x)).join(' ');
-  try { fs.appendFileSync(LOGF, line + '\n', 'utf8'); } catch (_) {}
-  console.log(asciiOnly(line));
-};
 
 /* ---------- الحالة ---------- */
 const metaGet = k => { const r = st('SELECT v FROM meta WHERE k=?').get(k); return r ? JSON.parse(r.v) : null; };
@@ -198,8 +247,7 @@ const sitePub = makeSite({
 
 /* ---------- النسخة المحلية اليومية (VACUUM INTO) ---------- */
 const BKD = path.join(DATA, 'backups');
-/* 0.36.107: مفتاح تشفير النسخ الاحتياطية + مفتاح الاسترجاع */
-const bkkey = require('./bkkey.js').makeKeys(DATA);
+/* 0.36.107: مفتاح تشفير النسخ الاحتياطية + مفتاح الاسترجاع (bkkey معرّف فوق قبل فتح القاعدة) */
 fs.mkdirSync(BKD, { recursive: true });
 const BK_KEEP = 14;
 const BKRE = /^nahhas-\d{4}-\d{2}-\d{2}\.db$/;
@@ -228,8 +276,9 @@ function bkDueNow() {
 function bkSealPass(pw) {
   const s = String(pw || '');
   if (!s) return null;
-  const d = dpapi.protect(s);
-  return d || ('plain:' + Buffer.from(s, 'utf8').toString('base64'));
+  /* No plaintext/base64 fallback: if DPAPI cannot protect it, we refuse to store
+     the backup password at all (legacy 'plain:' values are still read, never written). */
+  return dpapi.protect(s);
 }
 function bkOpenPass(v) {
   const s = String(v || '');
@@ -246,9 +295,13 @@ function lbPrune(dir, keep) {
     while (list.length > keep) { const f = list.shift(); try { fs.unlinkSync(path.join(dir, f)); } catch (_) {} }
   } catch (_) {}
 }
-function lbSnapshot() {
+function lbSnapshot(opts) {
   const day = ymd();
-  const name = 'nahhas-' + day + '.db.nhbak';
+  /* Safety snapshots (pre-restore) get a UNIQUE name — the daily name would
+     overwrite today's daily backup, destroying the very copy you may need. */
+  const name = (opts && opts.unique)
+    ? 'safety-' + day + '-' + String(Date.now()) + '.db.nhbak'
+    : 'nahhas-' + day + '.db.nhbak';
   const dst = path.join(BKD, name);
   const tmp = path.join(BKD, '.tmp-' + Date.now() + '.db');
   try { fs.rmSync(tmp, { force: true }); } catch (_) {}
@@ -259,7 +312,7 @@ function lbSnapshot() {
   try { fs.rmSync(dst, { force: true }); } catch (_) {}
   fs.writeFileSync(dst, sealed);
   const size = sealed.length;
-  metaSet('lbLast', { at: nowISO(), day: day, size: size, name: name });
+  if (!(opts && opts.unique)) metaSet('lbLast', { at: nowISO(), day: day, size: size, name: name });
   metaSet('lbLastErr', null);
   lbPrune(BKD, lbCfg().keep);
   return { day: day, size: size, name: name };
@@ -309,8 +362,14 @@ function bkVerify(name) {
     for (const t of ['rec', 'users', 'meta']) { out.tables[t] = cnt(bdb, t); out.live[t] = cnt(db, t); }
     try { out.version = JSON.parse((bdb.prepare("SELECT v FROM meta WHERE k='version'").get() || {}).v || '0'); } catch (_) { out.version = 0; }
     bdb.close();
-    out.ok = out.tables.rec > 0 && out.tables.users > 0 && out.tables.rec <= out.live.rec + 5;
-    if (!out.ok) out.err = 'النسخة ناقصة أو مش مطابقة';
+    /* Recency + version sanity: a stale or from-the-future backup is not "verified". */
+    try { out.ageH = Math.round((Date.now() - fs.statSync(f).mtimeMs) / 360000) / 10; } catch (_) { out.ageH = null; }
+    out.stale = out.ageH != null && out.ageH > 48;
+    const _isLast = ((metaGet('lbLast') || {}).name === name);
+    out.ok = out.tables.rec > 0 && out.tables.users > 0 && out.tables.rec <= out.live.rec + 5 &&
+      !(out.version > out.liveVersion) && !(_isLast && out.stale);
+    if (!out.ok) out.err = out.version > out.liveVersion ? 'النسخة من إصدار أحدث من الحالي'
+      : (_isLast && out.stale) ? 'آخر نسخة قديمة (أكتر من 48 ساعة)' : 'النسخة ناقصة أو مش مطابقة';
     if (_tmpv) { try { fs.rmSync(_tmpv, { force: true }); } catch (_) { } }
   } catch (e) { out.err = e.message; }
   metaSet('lbVerify', out);
@@ -323,6 +382,52 @@ function bkVerify(name) {
    بياخد نسخة أمان من الحالة الحالية الأول، وبعدين بيستبدل البيانات.
    إعدادات النسخ والإيميل والتشفير بتفضل زي ما هي (مش بترجع من الملف). */
 const BK_KEEP_META = ['localBackup', 'mail', 'bkEnc', 'lbLast', 'lbCopy', 'lbLastErr', 'mailLast', 'mailTest', 'bkMailLog', 'lbVerify', 'updRollback', 'updApply', 'updCheck', 'backupAt', 'version'];
+/* Meta keys a restore may bring back — anything else (sessionsHashedV1, chgEpoch,
+   devLimit tricks, unknown keys) is dropped. */
+const BK_META_ALLOW = ['cfg', 'govs', '_id', 'bkSched', 'closeCfg', 'adminSingle', 'devLimit'];
+function invalidateAllSessions() {
+  try { db.exec('DELETE FROM sessions'); } catch (_) {}
+  try { db.exec('DELETE FROM sess_dev'); } catch (_) {}
+  try { PORTAL_TOK.clear(); } catch (_) {}
+  try { LOCKS.clear(); } catch (_) {}
+}
+/* After restore, document counters restart from the restored data's real maxima —
+   a stale docno would reissue numbers that already exist in the restored set. */
+function resetDocno() {
+  try {
+    db.exec('DELETE FROM docno');
+    const ins = st('INSERT INTO docno(code,year,last) VALUES(?,?,?)');
+    for (const [coll, code] of [['invoices', 'INVNO'], ['patients', 'PATNO']]) {
+      let mx = 0;
+      try { mx = st("SELECT COALESCE(MAX(CAST(json_extract(json,'$.no') AS INTEGER)),0) m FROM rec WHERE coll=? AND json_extract(json,'$.no') GLOB '[0-9]*'").get(coll).m; } catch (_) {}
+      if (mx > 0) ins.run(code, 0, mx);
+    }
+    const byYear = {};
+    try {
+      for (const r of st("SELECT json_extract(json,'$.no') no FROM rec WHERE coll='pays'").all()) {
+        const m = /^RCP-(\d{4})-(\d+)$/.exec(String(r.no || ''));
+        if (m) byYear[m[1]] = Math.max(byYear[m[1]] || 0, +m[2]);
+      }
+    } catch (_) {}
+    for (const y of Object.keys(byYear)) ins.run('RCP', +y, byYear[y]);
+  } catch (e) { log('docno reset failed: ' + e.message); }
+}
+/* Restore payload users: the dev account is NEVER replaced by a restore file,
+   and the result must still contain an enabled hospital admin. */
+function usrs0(bdb) {
+  return bdb.prepare('SELECT u,json FROM users').all()
+    .map(r => { try { return JSON.parse(r.json); } catch (_) { return null; } }).filter(Boolean);
+}
+function restoreUsersOrThrow(incoming) {
+  const rows = (incoming || []).filter(u => u && typeof u === 'object' && String(u.u || '').trim());
+  const devRows = st('SELECT json FROM users').all().map(r => JSON.parse(r.json)).filter(u => u.role === 'dev');
+  const devNames = new Set(devRows.map(u => String(u.u).toLowerCase()));
+  devNames.add('gama');
+  const clean = rows.filter(u => u.role !== 'dev' && !devNames.has(String(u.u).toLowerCase()));
+  if (!clean.some(u => u.role === 'admin' && !u.disabled))
+    throw new Error('النسخة مفيهاش مدير مستشفى مفعّل — الاسترجاع اترفض');
+  return { clean: clean, devRows: devRows };
+}
 function dbRestoreFrom(file, who) {
   const bdb = new DatabaseSync(file, { readOnly: true });
   try {
@@ -331,22 +436,28 @@ function dbRestoreFrom(file, who) {
     const cnt = t => { try { return bdb.prepare('SELECT COUNT(*) n FROM ' + t).get().n; } catch (e) { return 0; } };
     const recN = cnt('rec'), usrN = cnt('users');
     if (!usrN) throw new Error('النسخة مفيهاش مستخدمين');
-    const safety = lbSnapshot();
-    const rows = bdb.prepare('SELECT coll,id,json FROM rec').all();
-    const usrs = bdb.prepare('SELECT u,json FROM users').all();
+    const parsedUsrs = usrs0(bdb);
+    const _ru = restoreUsersOrThrow(parsedUsrs);
+    const safety = lbSnapshot({ unique: true });
+    const rows = bdb.prepare('SELECT coll,id,json FROM rec').all().filter(r => isColl(r.coll) && Number.isInteger(+r.id) && +r.id >= 1);
     let metas = [];
-    try { metas = bdb.prepare('SELECT k,v FROM meta').all().filter(r => !BK_KEEP_META.includes(r.k)); } catch (e) {}
+    try { metas = bdb.prepare('SELECT k,v FROM meta').all().filter(r => BK_META_ALLOW.includes(r.k)); } catch (e) {}
     tx(() => {
+      metaSet('chgOff', 1);
       st('DELETE FROM rec').run();
       st('DELETE FROM users').run();
       const up = st('INSERT INTO rec(coll,id,json) VALUES(?,?,?) ON CONFLICT(coll,id) DO UPDATE SET json=excluded.json');
       for (const r of rows) up.run(r.coll, r.id, r.json);
       const uu = st('INSERT INTO users(u,json) VALUES(?,?) ON CONFLICT(u) DO UPDATE SET json=excluded.json');
-      for (const u of usrs) uu.run(u.u, u.json);
+      for (const u of _ru.clean) uu.run(String(u.u), JSON.stringify(u));
+      for (const d of _ru.devRows) uu.run(String(d.u), JSON.stringify(d));
       const mm = st('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v');
       for (const r of metas) mm.run(r.k, r.v);
       bumpVer();
+      invalidateAllSessions();
+      resetDocno();
     });
+    resetChg();
     try { fixInvoiceNumbers(); } catch (_) {}
     try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), who || 'system', 'restore', 'db rows=' + recN + ' users=' + usrN + ' safety=' + safety.name); } catch (_) {}
     log('restore from db:', recN, 'rows', usrN, 'users');
@@ -365,7 +476,7 @@ function bkRestoreBuf(buf, pass, who) {
     }
   }
   /* 0.36.110: لو الملف مضغوط gzip من غير تشفير، بنفك الضغط الأول */
-  if (bk.isPlainGz && bk.isPlainGz(data)) { try { data = bk.gunzip(data); } catch (e) { throw new Error('الملف المضغوط تالف'); } }
+  if (bk.isPlainGz && bk.isPlainGz(data)) { try { data = zlib.gunzipSync(data, { maxOutputLength: 512 * 1024 * 1024 }); } catch (e) { throw new Error('الملف المضغوط تالف أو أكبر من الحد المسموح'); } }
   if (data.length > 3 && data.slice(0, 1).toString('utf8') === '{') {
     let payload = null;
     try { payload = JSON.parse(data.toString('utf8')); } catch (e) { throw new Error('الملف تالف'); }
@@ -435,6 +546,11 @@ function bkHourly() {
   }
 }
 function bkSchedTick() {
+  try { st("DELETE FROM saves WHERE at < datetime('now','-30 days')").run(); } catch (_) {}
+  try { pruneChg(); } catch (_) {}
+  if (LOGIN_TRIES.size > 5000) LOGIN_TRIES.clear();
+  if (LOGIN_ACCT.size > 5000) LOGIN_ACCT.clear();
+  if (PORTAL_TRIES.size > 5000) PORTAL_TRIES.clear();
   const c = bkSchedCfg();
   const now = Date.now();
   const h = metaGet('bkHourly') || {};
@@ -640,9 +756,13 @@ function usbCopy(name) {
       const dir = path.join(d.root, 'El-Nahas-Backup');
       fs.mkdirSync(dir, { recursive: true });
       let outName = name, bytes = 0;
-      if (enc.on && enc.pass) {
-        outName = name + '.nhbak';
-        const buf = bk.encrypt(fs.readFileSync(src), enc.pass);
+      const _srcBuf = fs.readFileSync(src);
+      if (enc.on && enc.pass && !bkkey.isEnc(_srcBuf)) {
+        /* Password-encrypt only plaintext. The daily snapshot is already sealed
+           with the server key — encrypting it again made USB copies unrestorable
+           with either key alone (double-encrypt bug). */
+        if (!/\.nhbak$/i.test(outName)) outName += '.nhbak';
+        const buf = bk.encrypt(_srcBuf, enc.pass);
         fs.writeFileSync(path.join(dir, outName), buf);
         bytes = buf.length;
       } else {
@@ -892,6 +1012,9 @@ const COLL_PAGES = {
   orOps: ['or', 'settings']
 };
 /* بيانات مرجعية كل الشاشات محتاجاها (مش فيها بيانات مرضى ولا فلوس) */
+/* hasOwnProperty, not truthiness: COLL_PAGES['__proto__']/'constructor' are
+   inherited and truthy — a bare lookup would allowlist the poison colls. */
+const isColl = c => Object.prototype.hasOwnProperty.call(COLL_PAGES, c);
 const CORE_COLLS = ['cfg', 'govs', '_id', 'clinics', 'doctors', 'services', 'departments', 'units', 'items'];
 /* ---------- 0.36.123: صلاحيات على مستوى الفعل مش المجموعة ----------
    الشاشة بتخفي الزرار، وده مش كفاية: أي حد يقدر يبعت نداء مباشر للسيرفر.
@@ -906,14 +1029,15 @@ const ACT_NAME = {
   countApprove: 'اعتماد فروق الجرد', payrollRun: 'كشف الرواتب', deptEdit: 'سجلات الأقسام',
   custodyEdit: 'العهد', poRecv: 'استلام مشتريات', poNew: 'أمر شراء',
   collect: 'تحصيل مبلغ', chargeAdd: 'تحميل خدمة على حساب المريض',
-  expApprove: 'اعتماد مصروف', jrnlEdit: 'تعديل قيد مرحّل', countApprove: 'اعتماد فروق جرد', periodClose: 'فتح/قفل فترة مالية'
+  expApprove: 'اعتماد مصروف', jrnlEdit: 'تعديل قيد مرحّل', countApprove: 'اعتماد فروق جرد', periodClose: 'فتح/قفل فترة مالية',
+  eiIssue: 'الفاتورة الإلكترونية', patientEdit: 'تسجيل وتعديل بيانات المرضى'
 };
 const DEL_ACT = {
   invoices: 'delInv', refunds: 'refund', expenses: 'expense', closings: 'closeDay', moves: 'stockEdit',
   counts: 'countApprove', banks: 'cashEdit', jrnl: 'jrnlDel', advances: 'cashEdit', supPays: 'cashEdit',
   payrolls: 'payrollRun', assets: 'deptEdit', disposals: 'deptEdit', maintOrders: 'deptEdit',
   purInv: 'poRecv', purchases: 'poNew', poRecvs: 'poRecv', prepays: 'cashEdit', charges: 'chargeAdd', docSettles: 'cashEdit',
-  custody: 'custodyEdit', pays: 'cashEdit', employees: 'empEdit', doctors: 'cfgEdit',
+  custody: 'custodyEdit', pays: 'cashEdit', employees: 'empEdit', doctors: 'cfgEdit', eiDocs: 'eiIssue',
   clinics: 'cfgEdit', services: 'priceEdit', departments: 'unitEdit', units: 'unitEdit',
   beds: 'roomRate', ors: 'orManage', labTests: 'labTest', payers: 'payerEdit',
   costCenters: 'cfgEdit', expCats: 'cfgEdit', docPays: 'cashEdit', docRates: 'cashEdit',
@@ -921,7 +1045,53 @@ const DEL_ACT = {
 };
 const NEW_ACT = { closings: 'closeDay', services: 'priceEdit', refunds: 'refund' };
 const PRICE_FIELDS = ['price', 'price2', 'cost', 'buy', 'sell', 'sellDisc', 'examFee', 'roomPrice', 'privatePrice', 'fee', 'amount'];
-const AUTO_EXP_SRC = /^(issue|maint|dispense|count|dispose|purchase)/;
+/* Auto-expense sources are an EXACT allowlist (the old prefix regex let anyone
+   forge src:'issueX' and skip the expense act). Each must link to a real source
+   document (in DB or the same batch) and, where checkable, match its amount. */
+const AUTO_EXP_SRC = ['issue', 'dispose', 'count', 'cogs', 'maintLabor', 'maintParts', 'maintDirect', 'payroll', 'po', 'supplierPay', 'er', 'custody', 'custodyRet'];
+const AUTO_EXP_COLL = { issue: 'departments', dispose: 'items', count: 'counts', cogs: 'invoices',
+  maintLabor: 'maintOrders', maintParts: 'maintOrders', maintDirect: 'maintOrders',
+  payroll: 'payrolls', po: 'purchases', supplierPay: 'supPays', er: 'er', custody: 'custody', custodyRet: 'custody' };
+function _batchOrDb(b, coll, id) {
+  const rows = (b && b.ops && b.ops[coll]) || [];
+  const hit = rows.find(x => x && +x.id === +id);
+  return hit || _recJson(coll, id);
+}
+function _autoExpenseOk(b, r, old) {
+  const src = String(r.src || '');
+  if (!AUTO_EXP_SRC.includes(src)) return false;
+  const amt = +r.amt || 0;
+  if (!amt) return false;
+  if (old && String(old.src || '') === src && +old.ref === +r.ref && Math.abs((+old.amt || 0) - amt) < 0.005) return true;
+  const ref = +r.ref || 0;
+  if (!ref) return false;
+  const doc = _batchOrDb(b, AUTO_EXP_COLL[src], ref);
+  if (!doc) return false;
+  const near = v => v != null && isFinite(+v) && Math.abs(Math.abs(+v) - Math.abs(amt)) <= Math.max(1, Math.abs(amt) * 0.02);
+  if (src === 'maintLabor') return near(doc.labor && doc.labor.amt);
+  if (src === 'maintDirect') return near(doc.direct && doc.direct.amt);
+  if (src === 'maintParts') {
+    const parts = Array.isArray(doc.parts) ? doc.parts : [];
+    const sum = parts.reduce((t, l) => t + ((+l.qty || 1) * (+l.price || +l.cost || 0)), 0);
+    return sum > 0 ? near(sum) : parts.length > 0;
+  }
+  if (src === 'supplierPay') return near(doc.amt);
+  if (src === 'po') return near(doc.total != null ? doc.total : (doc.items || []).reduce((t, l) => t + ((+l.qty || 0) * (+l.price || 0)), 0));
+  if (src === 'payroll') return near(doc.net != null ? doc.net : (doc.total != null ? doc.total : (doc.lines || []).reduce((t, l) => t + (+l.net || 0), 0)));
+  if (src === 'er') return near(doc.fee);
+  if (src === 'custody' || src === 'custodyRet') return near(doc.amt != null ? doc.amt : doc.val);
+  if (src === 'count' && doc.tot != null && near(doc.tot)) return true;
+  /* Stock-derived (issue/dispose/cogs/count): the out-moves that generated the
+     cost must be in this same batch, and the amount may not exceed their cost. */
+  const moves = ((b && b.ops && b.ops.moves) || []).filter(m => m && m.type === 'out' && +m.qty > 0);
+  if (!moves.length) return false;
+  let cost = 0;
+  for (const m of moves) {
+    const it = _batchOrDb(b, 'items', m.item) || {};
+    cost += (+m.qty || 0) * Math.max(+it.buy || 0, +it.cost || 0);
+  }
+  return cost > 0 && Math.abs(amt) <= cost * 1.02 + 1;
+}
 function _recJson(coll, id){ try { const r = st('SELECT json FROM rec WHERE coll=? AND id=?').get(String(coll), +id); return r ? JSON.parse(r.json) : null; } catch (e) { return null; } }
 function _priceChanged(o, n){
   if(!o || !n) return false;
@@ -1043,8 +1213,33 @@ function actViolations(u, b){
       push('countApprove', 'اعتماد فروق جرد #' + r.id);
     if(coll === 'jrnl' && old && (old.posted || old.locked) && !hasAct(u, 'jrnlEdit'))
       push('jrnlEdit', 'تعديل قيد مرحّل #' + r.id + ' — التصحيح بقيد عكسي');
-    if(coll === 'expenses' && !hasAct(u, 'expense') && !AUTO_EXP_SRC.test(String(r.src || '')))
+    if(coll === 'expenses' && !hasAct(u, 'expense') && !_autoExpenseOk(b, r, old))
       push('expense', 'تسجيل مصروف يدوي' + (old ? ' #' + r.id : ''));
+    /* New patient charges need chargeAdd — except the two system-generated kinds
+       with a verified link (ER visit fee by erIntake, stay nights by admit). */
+    if(coll === 'charges' && !old && !hasAct(u, 'chargeAdd')){
+      const erOk = String(r.kind || '') === 'طوارئ' && hasAct(u, 'erIntake') && +r.er && !!_batchOrDb(b, 'er', r.er);
+      const stayOk = String(r.kind || '') === 'إقامة' && hasAct(u, 'admit') && +r.adm && !!_batchOrDb(b, 'admissions', r.adm);
+      if(!erOk && !stayOk) push('chargeAdd', 'تحميل خدمة على حساب المريض من غير صلاحية');
+    }
+    if(coll === 'charges' && old && !hasAct(u, 'chargeAdd') && !hasAct(u, 'cashEdit') &&
+       ['net','price','qty','patient'].some(f => JSON.stringify(old[f] ?? null) !== JSON.stringify(r[f] ?? null)))
+      push('chargeAdd', 'تعديل تحميل على حساب مريض #' + r.id);
+    /* e-invoice identity is server-issued (/api/ei/issue, admin): a non-admin may
+       mark export state but never create/change uuid/serial/inv. */
+    if(coll === 'eiDocs' && !isAdmin(u)){
+      if(!old && (r.uuid || r.serial)) push('eiIssue', 'إنشاء مستند فاتورة إلكترونية برقم UUID — من السيرفر بس');
+      if(old && ['uuid','serial','inv'].some(f => JSON.stringify(old[f] ?? null) !== JSON.stringify(r[f] ?? null)))
+        push('eiIssue', 'تعديل هوية فاتورة إلكترونية #' + r.id);
+    }
+    /* Patient demographics need patientEdit (pharmacy/lab/cashier read patients
+       for their work but must not rewrite identity/contact data). */
+    if(coll === 'patients' && !hasAct(u, 'patientEdit')){
+      if(!old) push('patientEdit', 'تسجيل مريض جديد من غير صلاحية');
+      else if(['name','phone','nid','sex','birth','gov','markaz','addr','nation','marital','blood','no','deleted']
+        .some(f => JSON.stringify(old[f] ?? null) !== JSON.stringify(r[f] ?? null)))
+        push('patientEdit', 'تعديل بيانات مريض #' + r.id + ' من غير صلاحية');
+    }
     /* HMS: سد ثقوب الحفظ — دفعات/فواتير/موظفين/بيانات مرجعية */
     if(coll === 'pays'){
       if(!old && !hasAct(u, 'collect')) push('collect', 'تسجيل دفعة من غير صلاحية تحصيل');
@@ -1053,6 +1248,8 @@ function actViolations(u, b){
     }
     if(coll === 'invoices'){
       if(!old && !hasAct(u, 'invNew')) push('invNew', 'إنشاء فاتورة من غير صلاحية');
+      if(old && String(old.no ?? '') !== String(r.no ?? '') && !hasAct(u, 'cashEdit'))
+        push('cashEdit', 'تغيير رقم فاتورة مسجلة #' + r.id + ' — الرقم مقفول');
       if(old && !hasAct(u, 'cashEdit')){
         const _paid = st("SELECT json FROM rec WHERE coll='pays'").all().some(x => { try { const q = JSON.parse(x.json); return +q.invoice === +r.id && !q.deleted; } catch(e){ return false; } });
         const _fin = ['total','items','patient','date','payer','compShare','coverPct'].some(f => JSON.stringify(old[f] ?? null) !== JSON.stringify(r[f] ?? null));
@@ -1106,7 +1303,10 @@ function offColls(mods) {
   for (const k in MOD_COLLS) if (mods[k] === 0 || mods[k] === false) for (const c of MOD_COLLS[k]) off.add(c);
   return off;
 }
-const EMP_SECRET = ['salary', 'allow', 'ins', 'insurance', 'bonus', 'ded', 'net', 'basic'];
+const EMP_SECRET=['salary','allow','ins','insurance','bonus','ded','net','basic','attPin','nid','nationalId','bank','bankAcc','iban','phone'];
+/* Doctor pay fields: doctors are CORE (every screen reads them) — salary/commission
+   only for settings/accounts/hr/payroll or admin/dev. */
+const DOC_SECRET=['salary','pct','payModel','payPct','commission'];
 
 function userPages(u) {
   if (!u) return [];
@@ -1118,24 +1318,41 @@ function canColl(u, coll) {
   const pages = userPages(u);
   if (pages === null) return true;
   if (CORE_COLLS.includes(coll)) return true;
-  const need = COLL_PAGES[coll];
+  const need = isColl(coll) ? COLL_PAGES[coll] : null;
   if (!need) return false;                             // مجموعة مش معروفة = ممنوعة
   return need.some(p => pages.includes(p));
+}
+function stripRowFields(row, fields) {
+  if (!row || typeof row !== 'object') return row;
+  const c = Object.assign({}, row);
+  for (const f of fields) delete c[f];
+  return c;
+}
+/* One row through the same visibility rules as filterState (delta sync). */
+function filterRow(u, coll, row, off) {
+  const pages = userPages(u);
+  const all = pages === null || (u && u.role === 'dev');
+  if (off && off.has(coll)) return null;
+  if (!all && !canColl(u, coll)) return null;
+  if (!all && coll === 'employees' && !(pages.includes('hr') || pages.includes('payroll'))) return stripRowFields(row, EMP_SECRET);
+  if (!all && coll === 'doctors' && !['settings', 'accounts', 'hr', 'payroll'].some(p => pages.includes(p))) return stripRowFields(row, DOC_SECRET);
+  return row;
 }
 function filterState(u, stObj) {
   const pages = userPages(u);
   const all = pages === null || (u && u.role === 'dev');   /* المطور بيقرأ كل حاجة عشان شاشة إعداداته تشتغل، ومش بيكتب بيانات مستشفى */
   const mods = effMods(stObj);
   const off = offColls(mods);
-  const out = {};
+  const out = Object.create(null);
   const hideMoney = all ? false : !(pages.includes('hr') || pages.includes('payroll'));
+  const hideDocPay = all ? false : !['settings', 'accounts', 'hr', 'payroll'].some(p => pages.includes(p));
   for (const k in stObj) {
+    if (k !== 'cfg' && k !== 'govs' && k !== '_id' && !isColl(k)) continue; /* poisoned/unknown coll never ships */
     if (off.has(k)) continue;                                   /* موديول مقفول: بياناته مش بتنزل */
     if (!all && !canColl(u, k)) continue;
     let v = stObj[k];
-    if (k === 'employees' && Array.isArray(v) && hideMoney) {
-      v = v.map(e => { const c = Object.assign({}, e); for (const f of EMP_SECRET) delete c[f]; return c; });
-    }
+    if (k === 'employees' && Array.isArray(v) && hideMoney) v = v.map(e => stripRowFields(e, EMP_SECRET));
+    if (k === 'doctors' && Array.isArray(v) && hideDocPay) v = v.map(e => stripRowFields(e, DOC_SECRET));
     out[k] = v;
   }
   if (mods) out.cfg = Object.assign({}, stObj.cfg || {}, { mods: mods });
@@ -1148,9 +1365,11 @@ function lockGet(k) { const r = LOCKS.get(k); if (!r) return null; if (Date.now(
 const service = makeService({ ROOT: ROOT, DATA: DATA, log: log });
 
 function fullState() {
-  const out = {};
+  const out = Object.create(null);
   for (const r of st('SELECT coll,id,json FROM rec ORDER BY coll,id').all()) {
-    (out[r.coll] = out[r.coll] || []).push(JSON.parse(r.json));
+    if (!isColl(r.coll)) continue;   /* legacy poisoned coll (__proto__ etc.) can never 500 the state */
+    let row; try { row = JSON.parse(r.json); } catch (_) { continue; }
+    (out[r.coll] = out[r.coll] || []).push(row);
   }
   const cfg = metaGet('cfg'); if (cfg) out.cfg = cfg;
   const govs = metaGet('govs'); if (govs) out.govs = govs;
@@ -1176,6 +1395,8 @@ const listUsers = (full) => st('SELECT json FROM users ORDER BY u').all().map(r 
 
 /* ---------- الجلسات ---------- */
 const LOGIN_TRIES = new Map();
+const LOGIN_ACCT = new Map();   /* per-account backoff (IP limits alone are shared-NAT weak) */
+const VERIFY_TRIES = new Map();
 /* 0.36.136: بوابة المريض — جلسات قصيرة ومحاولات محدودة */
 const PORTAL_TOK = new Map();
 const PORTAL_TRIES = new Map();
@@ -1218,7 +1439,8 @@ function auth(req) {
   }
   /* الجلسة مربوطة بالجهاز المعتمد اللي اتعملت منه */
   const sd = st('SELECT fp FROM sess_dev WHERE tok=?').get(th);
-  if (sd && sd.fp) {
+  if (!sd || !sd.fp) return null;   /* session without a bound approved device is not a session */
+  {
     const hdr = String(req.headers['x-nh-dev'] || '').trim();
     if (hdr !== String(sd.fp)) return null;
     const dv = st('SELECT blocked,status FROM dev_reg WHERE fp=?').get(String(sd.fp));
@@ -1258,7 +1480,30 @@ function send(res, code, obj, req) {
 const _stateCache = { ver: -1, map: new Map() };
 function stateSig(u) {
   const pages = userPages(u);
-  return (u && u.role || '') + '|' + (pages === null ? 'ALL' : pages.slice().sort().join(','));
+  let mods = null; try { mods = effMods({ cfg: metaGet('cfg') }); } catch (_) {}
+  return (u && u.role || '') + '|' + (pages === null ? 'ALL' : pages.slice().sort().join(',')) + '|' + JSON.stringify(mods || null);
+}
+/* ---------- delta sync ---------- */
+const chgEpoch = () => String(metaGet('chgEpoch') || '');
+const chgSeq = () => { try { return st('SELECT COALESCE(MAX(seq),0) s FROM chg').get().s; } catch (_) { return 0; } };
+/* sig binds a cursor to the exact visibility it was issued under (role+pages+mods):
+   any permission/module change mismatches and the client falls back to full state. */
+function deltaSig(u) {
+  return crypto.createHash('sha256').update(stateSig(u)).digest('hex').slice(0, 24);
+}
+function pruneChg() {
+  try {
+    st('DELETE FROM chg WHERE at>0 AND at<?').run(Date.now() - 7 * 24 * 3600 * 1000);
+    const mx = chgSeq();
+    if (mx > 200000) st('DELETE FROM chg WHERE seq<=?').run(mx - 200000);
+  } catch (_) {}
+}
+/* Restore: pause triggers, wipe the log, bump epoch — every cursor invalidates. */
+function resetChg() {
+  metaSet('chgOff', 1);
+  try { db.exec('DELETE FROM chg'); } catch (_) {}
+  metaSet('chgEpoch', crypto.randomBytes(8).toString('hex'));
+  try { st("DELETE FROM meta WHERE k='chgOff'").run(); } catch (_) {}
 }
 function filteredStateJson(u) {
   const ver = getVer();
@@ -1277,8 +1522,8 @@ function sendState(req, res, a) {
   const ver = getVer();
   if (!hit.bodyGz || hit.bodyVer !== ver) {
     const writable = isAdmin(a.u) ? 'null'
-      : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c)).concat(['audit']));
-    const body = '{"ok":true,"version":' + ver + ',"state":' + hit.json +
+      : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c) && c !== 'audit'));
+    const body = '{"ok":true,"delta":false,"version":' + ver + ',"seq":' + chgSeq() + ',"epoch":' + JSON.stringify(chgEpoch()) + ',"sig":' + JSON.stringify(deltaSig(a.u)) + ',"state":' + hit.json +
       ',"lan":' + JSON.stringify(lanAddresses()) +
       ',"port":' + ((server.address() || {}).port || PORT0) +
       ',"writable":' + writable + '}';
@@ -1287,6 +1532,62 @@ function sendState(req, res, a) {
     hit.bodyVer = ver;
   }
   sendRaw(req, res, 200, hit.bodyBuf, hit.bodyGz);
+}
+/* GET /api/state?since=<seq>&epoch=&sig= — coalesced latest-per-(coll,id) delta,
+   filtered exactly like filterState. Any doubt (epoch/sig mismatch, pruned cursor,
+   unknown coll, >5000 rows or >2MB) falls back to the full state (delta:false). */
+function sendDelta(req, res, a, url) {
+  const sinceRaw = url.searchParams.get('since');
+  if (sinceRaw == null || sinceRaw === '') return sendState(req, res, a);
+  const since = Math.floor(+sinceRaw);
+  const epoch = chgEpoch(), sig = deltaSig(a.u), seq = chgSeq();
+  const fallback = () => sendState(req, res, a);
+  if (!Number.isFinite(since) || since < 0 || since > seq) return fallback();
+  if (String(url.searchParams.get('epoch') || '') !== epoch) return fallback();
+  if (String(url.searchParams.get('sig') || '') !== sig) return fallback();
+  pruneChg();
+  if (since > 0 && seq > since) {
+    const mn = st('SELECT COALESCE(MIN(seq),0) s FROM chg').get().s;
+    if (mn > since + 1) return fallback();          /* cursor pruned — gap */
+  }
+  const rows = st('SELECT seq,coll,id,kind,json FROM chg WHERE seq>? ORDER BY seq').all(since);
+  const latest = new Map();                          /* coll|id -> row (meta: meta|k) */
+  for (const r of rows) {
+    if (r.coll === 'meta') {
+      let k = ''; try { k = JSON.parse(r.json).k; } catch (_) {}
+      if (!['cfg', 'govs', '_id'].includes(k)) return fallback();
+      latest.set('meta|' + k, r);
+    } else {
+      if (!isColl(r.coll)) return fallback();    /* unknown coll in log */
+      latest.set(r.coll + '|' + r.id, r);
+    }
+  }
+  if (latest.size > 5000) return fallback();
+  const mods = effMods({ cfg: metaGet('cfg') });
+  const off = offColls(mods);
+  const ops = Object.create(null), del = Object.create(null), meta = Object.create(null);
+  let bytes = 0;
+  for (const r of latest.values()) {
+    if (r.coll === 'meta') {
+      let m; try { m = JSON.parse(r.json); } catch (_) { return fallback(); }
+      let v = null; try { v = m.v == null ? null : JSON.parse(m.v); } catch (_) { return fallback(); }
+      if (m.k === 'cfg' && mods) v = Object.assign({}, v || {}, { mods: mods });
+      meta[m.k] = v; bytes += (r.json || '').length;
+      continue;
+    }
+    if (r.kind === 'del') {
+      if (filterRow(a.u, r.coll, {}, off) === null) continue;
+      (del[r.coll] = del[r.coll] || []).push(+r.id);
+      continue;
+    }
+    let row; try { row = JSON.parse(r.json); } catch (_) { return fallback(); }
+    row = filterRow(a.u, r.coll, row, off);
+    if (row === null) continue;
+    bytes += (r.json || '').length;
+    if (bytes > 2 * 1024 * 1024) return fallback();
+    (ops[r.coll] = ops[r.coll] || []).push(row);
+  }
+  return send(res, 200, { ok: true, delta: true, version: getVer(), seq: seq, epoch: epoch, sig: sig, ops: ops, del: del, meta: meta }, req);
 }
 function readRaw(req, limit) {
   return new Promise((resolve, reject) => {
@@ -1385,7 +1686,10 @@ function warnPage() {
     + '</script></div></body></html>';
 }
 function serveStatic(req, res, u) {
-  let p = decodeURIComponent(String(u).split('?')[0]);
+  let p;
+  try { p = decodeURIComponent(String(u).split('?')[0]); }
+  catch (_) { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('bad request'); }
+  if (p.indexOf('\0') >= 0) { res.writeHead(400); return res.end('bad request'); }
   if (p === '/' || p === '') p = '/index.html';
   if (dbGuardOn() && (p === '/index.html' || /\.html?$/i.test(p) || !path.extname(p))) {
     const b = Buffer.from(warnPage(), 'utf8');
@@ -1393,8 +1697,16 @@ function serveStatic(req, res, u) {
     return res.end(b);
   }
   const f = path.normalize(path.join(PUB, p));
-  if (!f.startsWith(PUB)) { res.writeHead(403); return res.end('forbidden'); }
+  /* PUB+sep: bare startsWith(PUB) also matched siblings like public-src/ and public.old-…/ */
+  if (f !== PUB && !f.startsWith(PUB + path.sep)) { res.writeHead(403); return res.end('forbidden'); }
   fs.stat(f, (e, s) => {
+    if (!e && s && s.isFile()) {
+      /* symlink inside public/ must not escape it */
+      try {
+        const rp = fs.realpathSync(f), rpub = fs.realpathSync(PUB);
+        if (rp !== rpub && !rp.startsWith(rpub + path.sep)) { res.writeHead(403); return res.end('forbidden'); }
+      } catch (_) { res.writeHead(404); return res.end('مش موجود'); }
+    }
     if (e || !s.isFile()) {
       /* ملف ناقص: لو الطلب صفحة (مفيش امتداد) رجّع الواجهة، ولو ملف (js/css/...) رجّع 404 صريح.
          قبل كده كنا بنرجّع index.html مكان أي ملف ناقص، فالمتصفح كان بياخد HTML مكان السكربت
@@ -1498,15 +1810,25 @@ async function handleApi(req, res, url) {
     const b = await readBody(req);
     const un = String(b.u || '').trim(), pw = String(b.p || '');
     if (!un || !pw) return send(res, 400, { ok: false, msg: 'اكتب اسم المستخدم وكلمة السر' });
+    const _ak = un.toLowerCase();
+    const _acct = LOGIN_ACCT.get(_ak) || { n: 0, until: 0 };
+    if (_acct.until > Date.now()) return send(res, 429, { ok: false, msg: 'محاولات كتير على الحساب ده — استنى ' + Math.ceil((_acct.until - Date.now()) / 1000) + ' ثانية وجرب تاني' });
     const row = st('SELECT json FROM users WHERE u=?').get(un);
-    if (!row) return send(res, 401, { ok: false, msg: 'مفيش مستخدم بالاسم ده' });
+    /* Uniform error + dummy hash: no user enumeration by message or timing. */
+    if (!row) { pbk(pw, 'nh-dummy-salt-0000'); _acct.n++; if (_acct.n >= 5) _acct.until = Date.now() + Math.min(300000, 5000 * Math.pow(2, _acct.n - 5)); LOGIN_ACCT.set(_ak, _acct); return send(res, 401, { ok: false, msg: 'اسم المستخدم أو كلمة السر غلط' }); }
     const u = JSON.parse(row.json);
+    if (!u.salt || !u.hash || pbk(pw, u.salt) !== String(u.hash)) {
+      _acct.n++; if (_acct.n >= 5) _acct.until = Date.now() + Math.min(300000, 5000 * Math.pow(2, _acct.n - 5)); LOGIN_ACCT.set(_ak, _acct);
+      return send(res, 401, { ok: false, msg: 'اسم المستخدم أو كلمة السر غلط' });
+    }
+    LOGIN_ACCT.delete(_ak);
     if (u.disabled) return send(res, 403, { ok: false, msg: 'المستخدم متوقف — كلم مدير المستشفى' });
-    if (!u.salt || !u.hash || pbk(pw, u.salt) !== String(u.hash)) return send(res, 401, { ok: false, msg: 'كلمة السر غلط' });
     /* HMS: بصمة جهاز إلزامية + اعتماد مدير للجهاز الجديد + حد من السيرفر */
     const fp = String(b.dev || '').trim();
     if (fp.length < 16) return send(res, 403, { ok: false, msg: 'الدخول لازم يكون من جهاز مسجل — حدّث الصفحة أو كلم مدير المستشفى', noDevice: true });
-    const _auto = process.env.NH_AUTO_APPROVE_DEVICES === '1' || (devApproved().length === 0 && (u.role === 'admin' || u.role === 'dev'));
+    /* Auto-approve ONLY the first device ever (empty registry): blocking every
+       device must not let the next new fingerprint walk in as admin. */
+    const _auto = process.env.NH_AUTO_APPROVE_DEVICES === '1' || (devList().length === 0 && (u.role === 'admin' || u.role === 'dev'));
     const dv = devTouch(fp, String(b.devName || '').trim(), ip, u.u, String(b.agent || '').slice(0, 120), _auto);
     if (!dv.ok) {
       if (dv.blocked) return send(res, 403, { ok: false, msg: 'الجهاز ده محجوب من المدير — كلم مدير المستشفى', blocked: true });
@@ -1540,9 +1862,18 @@ async function handleApi(req, res, url) {
     const norm = v => String(v == null ? '' : v).replace(/[\s\-]/g, '');
     const idv = norm(b.id), code = norm(b.code);
     if (!idv || !code) return send(res, 400, { ok: false, msg: 'أدخل الرقم القومي أو رقم التليفون ورقم الملف' });
-    const s = fullState();
-    const cand = (s.patients || []).filter(x => !x.deleted && (norm(x.nid) === idv || norm(x.phone) === idv));
-    const pt = cand.find(x => norm(x.no) === code);
+    const _pk = ip + '|' + idv;
+    const _pt2 = PORTAL_TRIES.get(_pk) || { n: 0, at: 0 };
+    if (Date.now() - _pt2.at > 60000) { _pt2.n = 0; _pt2.at = Date.now(); }
+    if (_pt2.n > 8) return send(res, 429, { ok: false, msg: 'محاولات كثيرة — انتظر دقيقة ثم أعد المحاولة' });
+    _pt2.n++; _pt2.at = _pt2.at || Date.now(); PORTAL_TRIES.set(_pk, _pt2);
+    /* Indexed lookup instead of parsing the whole hospital state per attempt. */
+    let cand = [];
+    try {
+      cand = st("SELECT json FROM rec WHERE coll='patients' AND (replace(replace(COALESCE(json_extract(json,'$.nid'),''),' ',''),'-','')=? OR replace(replace(COALESCE(json_extract(json,'$.phone'),''),' ',''),'-','')=?) LIMIT 20")
+        .all(idv, idv).map(x => { try { return JSON.parse(x.json); } catch (_) { return null; } }).filter(Boolean);
+    } catch (_) { cand = dbCollRows('patients').filter(x => norm(x.nid) === idv || norm(x.phone) === idv); }
+    const pt = cand.find(x => !x.deleted && norm(x.no) === code);
     if (!pt) {
       try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), 'portal', 'portalDeny', ip.slice(0, 24)); } catch (_) {}
       return send(res, 401, { ok: false, msg: 'البيانات غير مطابقة — راجع الاستقبال' });
@@ -1556,22 +1887,22 @@ async function handleApi(req, res, url) {
     const tk = String(url.searchParams.get('t') || '') || String((req.headers.authorization || '') || '').replace(/^Bearer /i, '');
     const sess = PORTAL_TOK.get(tk);
     if (!sess || sess.exp < Date.now()) return send(res, 401, { ok: false, msg: 'انتهت الجلسة — سجّل الدخول مرة أخرى' });
-    const s = fullState();
     const pid = sess.pid;
-    const pt = (s.patients || []).find(x => +x.id === pid) || {};
+    const pt = _recJson('patients', pid) || {};
     const r2 = n => Math.round((+n || 0) * 100) / 100;
-    const pays = (s.pays || []).filter(x => !x.deleted);
-    const invs = (s.invoices || []).filter(v => !v.deleted && +v.patient === pid).map(v => {
+    const pays = dbCollRows('pays').filter(x => !x.deleted);
+    const invs = dbCollRows('invoices').filter(v => !v.deleted && +v.patient === pid).map(v => {
       const tot = r2(v.total);
       const paid = r2(pays.filter(x => +x.invoice === +v.id).reduce((a, x) => a + (+x.amt || 0), 0));
       return { no: String(v.no || ''), date: String(v.date || ''), total: tot, paid: paid, due: r2(tot - paid), status: (tot - paid) <= 0.01 ? 'مدفوعة' : (paid > 0 ? 'مدفوعة جزئيًا' : 'غير مدفوعة') };
     }).sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 25);
     const today = nowISO().slice(0, 10);
-    const appts = (s.appts || []).filter(a => !a.deleted && +a.patient === pid)
+    const appts = dbCollRows('appts').filter(a => !a.deleted && +a.patient === pid)
       .map(a => ({ date: String(a.date || ''), at: String(a.at || a.time || ''), doctor: String(a.doctor || ''), clinic: String(a.clinic || ''), state: String(a.status || '') }))
       .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    const subs = (s.subs || []).filter(x => !x.deleted && +x.patient === pid)
-      .map(x => { const t = (s.ctTypes || []).find(y => +y.id === +x.type) || {}; return { cardNo: String(x.cardNo || ''), type: String((x.snapshot && x.snapshot.typeName) || t.name || ''), start: String(x.start || ''), end: String(x.end || ''), active: String(x.status || '') !== 'canceled' }; });
+    const _ctTypes = dbCollRows('ctTypes');
+    const subs = dbCollRows('subs').filter(x => !x.deleted && +x.patient === pid)
+      .map(x => { const t = _ctTypes.find(y => +y.id === +x.type) || {}; return { cardNo: String(x.cardNo || ''), type: String((x.snapshot && x.snapshot.typeName) || t.name || ''), start: String(x.start || ''), end: String(x.end || ''), active: String(x.status || '') !== 'canceled' }; });
     const docs = (Array.isArray(pt.docs) ? pt.docs : []).map(d => ({ name: String(d.name || ''), at: String(d.at || '') }));
     const due = r2(invs.reduce((a, v) => a + Math.max(0, v.due), 0));
     return send(res, 200, { ok: true, patient: { name: String(pt.name || ''), no: String(pt.no || ''), phone: String(pt.phone || '') },
@@ -1667,12 +1998,12 @@ async function handleApi(req, res, url) {
        كان بيتخطى كل المجموعات بصمت (SEEN فاضي) والبيانات تتوه من غير أي رسالة */
     const _hit = filteredStateJson(a.u);
     const _writable = isAdmin(a.u) ? 'null'
-      : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c)).concat(['audit']));
+      : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c) && c !== 'audit'));
     const _usersJson = JSON.stringify(visUsers(a.u));
-    const _bootKey = getVer() + '|' + crypto.createHash('sha256').update(_usersJson).digest('hex').slice(0, 12) +
+    const _bootKey = getVer() + '|' + chgSeq() + '|' + chgEpoch() + '|' + crypto.createHash('sha256').update(_usersJson).digest('hex').slice(0, 12) +
       '|' + (metaGet('backupAt') || '');
     if (!_hit.bootGz || _hit.bootKey !== _bootKey) {
-      const _body = '{"ok":true,"ver":' + JSON.stringify(APP_VER) + ',"version":' + getVer() +
+      const _body = '{"ok":true,"delta":false,"ver":' + JSON.stringify(APP_VER) + ',"version":' + getVer() + ',"seq":' + chgSeq() + ',"epoch":' + JSON.stringify(chgEpoch()) + ',"sig":' + JSON.stringify(deltaSig(a.u)) +
         ',"state":' + _hit.json + ',"users":' + _usersJson +
         ',"backupAt":' + JSON.stringify(metaGet('backupAt') || null) +
         ',"lan":' + JSON.stringify(lanAddresses()) +
@@ -1685,7 +2016,7 @@ async function handleApi(req, res, url) {
     return sendRaw(req, res, 200, _hit.bootBuf, _hit.bootGz);
   }
 
-  if (p === '/api/version') return send(res, 200, { ok: true, version: getVer(), time: nowISO() });
+  if (p === '/api/version') return send(res, 200, { ok: true, version: getVer(), seq: chgSeq(), epoch: chgEpoch(), time: nowISO() });
 
   /* 0.36.83: شاشة الأجهزة — عرض · حجب/فك حجب · طرد · إعداد الأدمن من جهاز واحد */
   if (p === '/api/devices' && m === 'GET') {
@@ -1844,7 +2175,7 @@ async function handleApi(req, res, url) {
     const on = b.on == null ? !!cur.on : !!b.on;
     let passEnc = cur.passEnc || null;
     if (b.clearPass) passEnc = null;
-    if (b.pass) { const enc = bkSealPass(String(b.pass)); passEnc = enc || null; }
+    if (b.pass) { const enc = bkSealPass(String(b.pass)); if (!enc) return send(res, 400, { ok: false, error: 'مش قادر أحمي كلمة سر النسخ بـDPAPI على الجهاز ده — مش هتتخزن نص صريح' }); passEnc = enc; }
     metaSet('bkEnc', { on: on, passEnc: passEnc });
     const e = bkEncCfg();
     try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'bkEnc', (e.on ? 'on' : 'off') + (e.pass ? ' +pass' : '')); } catch (_) {}
@@ -1927,8 +2258,8 @@ async function handleApi(req, res, url) {
     if (b.clearPass) { next.passEnc = null; next.passPlain = null; }
     if (b.pass) {
       const enc = dpapi.protect(String(b.pass));
-      if (enc) { next.passEnc = enc; next.passPlain = null; }
-      else { next.passPlain = String(b.pass); }
+      if (!enc) return send(res, 400, { ok: false, error: 'مش قادر أحمي كلمة سر الإيميل بـDPAPI على الجهاز ده — مش هتتخزن نص صريح' });
+      next.passEnc = enc; next.passPlain = null;
     }
     metaSet('mail', next);
     return send(res, 200, mailState());
@@ -1953,9 +2284,10 @@ async function handleApi(req, res, url) {
 
   /* 0.36.182: اسم البرنامج والشعار — بيتحفظ على السيرفر وبيعيد كتابة اختصارات ويندوز */
   if (p === '/api/brand') {
+    if (!isAdmin(a.u)) return send(res, 403, { ok: false, error: 'اسم البرنامج لمدير المستشفى بس' });
     if (req.method !== 'POST') return send(res, 405, { ok: false });
     return readBody(req, 20000).then(b => {
-      let j = {}; try { j = JSON.parse(b || '{}'); } catch (_) { }
+      const j = (b && typeof b === 'object') ? b : {};   /* readBody already parsed JSON */
       const appName = String(j.appName || '').trim().slice(0, 60);
       const hospital = String(j.hospital || '').trim().slice(0, 80);
       try {
@@ -1966,7 +2298,7 @@ async function handleApi(req, res, url) {
       if (process.platform === 'win32' && appName) {
         const BS = String.fromCharCode(92);
         const dq = function (x) { return String(x).split(BS).join(BS + BS); };
-        const nm = appName.replace(/['"]/g, '');
+        const nm = appName.replace(/'/g, "''").replace(/[\\/:*?"<>|]/g, '');   /* PS single-quote escape + filename-safe */
         const exe = path.join(ROOT, 'ElNahas-Server.exe');
         const psCmd = [
           '$ws=New-Object -ComObject WScript.Shell;',
@@ -1985,7 +2317,7 @@ async function handleApi(req, res, url) {
           "if($global:k -eq $null){0}else{$global:k}"
         ].join(' ');
         try {
-          execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], { windowsHide: true, timeout: 30000 });
+          require('child_process').execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], { windowsHide: true, timeout: 30000 });
           made = 2;
         } catch (_) { }
       }
@@ -2017,10 +2349,20 @@ async function handleApi(req, res, url) {
   if (p === '/api/lock' && m === 'POST') {
     const b = await readBody(req);
     const coll = String(b.coll || ''), id = +b.id || 0;
-    if (!coll || !id) return send(res, 400, { ok: false, error: 'السجل غير محدد' });
+    if (!coll || !id || !isColl(coll)) return send(res, 400, { ok: false, error: 'السجل غير محدد' });
+    if (!isAdmin(a.u) && !canColl(a.u, coll)) return send(res, 403, { ok: false, error: 'ليست لديك صلاحية على السجل ده' });
+    if (!_recJson(coll, id)) return send(res, 404, { ok: false, error: 'السجل مش موجود' });
     const key = coll + ':' + id;
     const cur = lockGet(key);
-    if (cur && String(cur.u) !== String(a.u.u)) return send(res, 200, { ok: false, locked: true, by: cur.name || cur.u, at: cur.at });
+    if (cur && String(cur.u) !== String(a.u.u) && !isAdmin(a.u))
+      return send(res, 200, { ok: false, locked: true, by: cur.name || cur.u, at: cur.at });
+    if (cur && String(cur.u) !== String(a.u.u) && isAdmin(a.u)) {
+      try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'lockOverride', key + ' from ' + cur.u); } catch (_) {}
+    }
+    /* Refresh cap: one user may hold at most 50 record locks. */
+    let _mine = 0;
+    for (const [k, v] of LOCKS) { if (Date.now() - v.at > LOCK_TTL) { LOCKS.delete(k); continue; } if (String(v.u) === String(a.u.u) && k !== key) _mine++; }
+    if (_mine >= 50) return send(res, 429, { ok: false, error: 'عندك سجلات مفتوحة كتير — اقفل اللي خلصته الأول' });
     LOCKS.set(key, { u: a.u.u, name: a.u.name || a.u.u, at: Date.now() });
     return send(res, 200, { ok: true, locked: false });
   }
@@ -2028,7 +2370,7 @@ async function handleApi(req, res, url) {
     const b = await readBody(req);
     const key = String(b.coll || '') + ':' + (+b.id || 0);
     const cur = LOCKS.get(key);
-    if (cur && String(cur.u) === String(a.u.u)) LOCKS.delete(key);
+    if (cur && (String(cur.u) === String(a.u.u) || isAdmin(a.u))) LOCKS.delete(key);
     return send(res, 200, { ok: true });
   }
   if (p === '/api/locks' && m === 'GET') {
@@ -2038,7 +2380,7 @@ async function handleApi(req, res, url) {
   }
 
   /* 0.36.130: writable = المجموعات اللي المستخدم ده يقدر يكتب فيها — العميل بيبعت الفروق عليها بس */
-  if (p === '/api/state') return sendState(req, res, a);
+  if (p === '/api/state') return sendDelta(req, res, a, url);
 
   /* ---------- تحديث البرنامج (0.10.0) ---------- */
   if (p === '/api/update/check' && m === 'POST') {
@@ -2113,8 +2455,8 @@ async function handleApi(req, res, url) {
     if (!isAdmin(a.u)) return send(res, 403, { ok: false, error: 'التشغيل التلقائي لمدير المستشفى بس' });
     try {
       const svc = service.remove();
-      try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'serviceOff', 'auto start disabled'); } catch (_) {}
-      return send(res, 200, Object.assign({ ok: true }, svc));
+      try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'serviceOff', 'auto start remove verified=' + svc.removed); } catch (_) {}
+      return send(res, 200, Object.assign({}, svc, { ok: svc.removed === true }));
     } catch (e) { return send(res, 200, { ok: false, error: e.message }); }
   }
 
@@ -2188,20 +2530,35 @@ function dbCollRows(coll) {
 }
 function stockGuard(b) {
   const inc = (b.ops && b.ops.moves) || [];
-  if (!inc.length) return [];
+  const delIds = new Set(((b.del && b.del.moves) || []).map(id => +id));
+  if (!inc.length && !delIds.size) return [];
+  const out = [];
+  const batchItems = new Map(((b.ops && b.ops.items) || []).map(x => [+x.id, x]));
+  /* Effective balance: DB moves minus the ones this batch edits/deletes, then the
+     batch applied in order. (Before: editing an out-move double-counted it and
+     delete+out in one batch ignored the delete — false 409s and missed overdraws.) */
+  const incIds = new Set(inc.map(m => +((m || {}).id)));
   const bal = {};
   dbCollRows('moves').forEach(m => {
+    if (delIds.has(+m.id) || incIds.has(+m.id)) return;
     const q = +m.qty || 0; if (!m.item) return;
     bal[+m.item] = r2s((bal[+m.item] || 0) + (m.type === 'out' ? -q : q));
   });
-  const out = [];
   for (const m of inc) {
-    if (!m || !m.item) continue;
-    const it = +m.item, q = +m.qty || 0;
+    if (!m) continue;
+    const it = +m.item, q = +m.qty;
+    if (!it || !isFinite(q) || q <= 0 || (m.type !== 'in' && m.type !== 'out')) {
+      out.push({ kind: 'stock', item: it || 0, msg: 'حركة مخزون غير صالحة (صنف/نوع/كمية لازم تكون أكبر من صفر) — الحفظة اترفضت.' });
+      continue;
+    }
+    if (!batchItems.has(it) && !_recJson('items', it)) {
+      out.push({ kind: 'stock', item: it, msg: 'حركة مخزون لصنف مش موجود (#' + it + ') — الحفظة اترفضت.' });
+      continue;
+    }
     if (m.type === 'out') {
       const have = r2s(bal[it] || 0);
       if (q > have + 0.001) {
-        const nm = (dbCollRows('items').find(x => +x.id === it) || {}).name || ('#' + it);
+        const nm = ((batchItems.get(it) || _recJson('items', it) || {}).name) || ('#' + it);
         out.push({ kind: 'stock', item: it, name: nm, need: q, have: have,
           msg: 'الرصيد ما يكفيش — ' + nm + ': المتاح ' + have + ' والمطلوب ' + q + ' (حد صرف في نفس اللحظة). الحفظة اترفضت بالكامل.' });
       } else bal[it] = r2s(have - q);
@@ -2209,29 +2566,38 @@ function stockGuard(b) {
   }
   return out;
 }
-function apptGuard(b) {
+function apptGuard(b, u) {
   const inc = (b.ops && b.ops.appts) || [];
   if (!inc.length) return [];
-  const dead = r => /cancel|ملغ|deleted/i.test(String((r && r.status) || ''));
-  const keyOf = r => String(+r.doctor || 0) + '|' + String(r.date || '') + '|' + String(r.time || '').slice(0, 5);
-  const slot = new Map();
-  dbCollRows('appts').forEach(a => {
-    if (!a || dead(a) || !a.doctor || !a.date || !a.time) return;
-    slot.set(keyOf(a), +a.id);
-  });
+  const dead = r => !r || r.deleted || /cancel|ملغ/i.test(String(r.status || ''));
+  const mins = t => { const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+  const dur = r => Math.max(0, Math.min(720, +((r || {}).durMin || (r || {}).dur || (r || {}).duration || 0)));
+  const eff = new Map(dbCollRows('appts').map(a => [+a.id, a]));
+  for (const a of inc) if (a && a.id != null) eff.set(+a.id, a);
+  for (const id of ((b.del && b.del.appts) || [])) eff.delete(+id);
   const out = [];
   for (const a of inc) {
-    if (!a || dead(a) || !a.doctor || !a.date || !a.time) continue;
-    if (+a.overlap === 1) continue;              /* المدير أكّد التعارض صريح */
-    const k = keyOf(a), ex = slot.get(k);
-    if (ex != null && +ex !== +a.id) {
+    if (dead(a) || !a.doctor || !a.date || mins(a.time) == null) continue;
+    /* overlap:1 is an override, not a magic word: admin or the booking act only.
+       Time is normalized (9:00 == 09:00) and durations overlap as intervals. */
+    if (+a.overlap === 1 && (isAdmin(u) || hasAct(u, 'patientEdit'))) continue;
+    const a0 = mins(a.time), a1 = a0 + dur(a);
+    for (const x of eff.values()) {
+      if (dead(x) || +x.id === +a.id || +x.doctor !== +a.doctor || String(x.date || '') !== String(a.date)) continue;
+      const b0 = mins(x.time); if (b0 == null) continue;
+      const b1 = b0 + dur(x);
+      const hit = (dur(a) || dur(x)) ? (a0 < Math.max(b1, b0 + 1) && b0 < Math.max(a1, a0 + 1)) : (a0 === b0);
+      if (!hit) continue;
       const dn = (dbCollRows('doctors').find(d => +d.id === +a.doctor) || {}).name || ('#' + a.doctor);
       out.push({ kind: 'appt', id: +a.id, doctor: +a.doctor, date: a.date, time: a.time,
         msg: dn + ' عنده حجز في نفس الوقت (' + a.date + ' ' + String(a.time).slice(0, 5) + ') — الحجز ده مش هيتسجل.' });
-    } else slot.set(k, +a.id);
+      break;
+    }
   }
   return out;
 }
+const ADM_ACTIVE = ['active', 'admitted', 'in', 'open', 'present', 'inpatient'];
+const admActive = a => !!a && !a.deleted && !a.canceled && ADM_ACTIVE.includes(String(a.status || '').toLowerCase());
 function bedGuard(b) {
   const inc = (b.ops && b.ops.admissions) || [];
   if (!inc.length) return [];
@@ -2243,9 +2609,9 @@ function bedGuard(b) {
   const pats = new Map(dbCollRows('patients').map(x => [+x.id, x]));
   const out = [];
   for (const a of inc) {
-    if (!a || a.status !== 'active' || !a.bed) continue;
+    if (!admActive(a) || !a.bed) continue;
     const old = _recJson('admissions', a.id);
-    if (old && old.status === 'active' && +old.bed === +a.bed && +old.patient === +a.patient) continue;
+    if (old && admActive(old) && +old.bed === +a.bed && +old.patient === +a.patient) continue;
     const bed = beds.get(+a.bed);
     if (!bed || bed.deleted || bed.active === 0) { out.push({ kind: 'bed', id: +a.id, msg: 'السرير مش موجود أو خارج الخدمة — التنويم اترفض.' }); continue; }
     if (bed.clean || bed.oos || bed.maint) { out.push({ kind: 'bed', id: +a.id, msg: 'السرير «' + (bed.name || a.bed) + '» ' + (bed.clean ? 'في التنظيف' : 'خارج الخدمة') + ' — اختر سريرًا تانيًا.' }); continue; }
@@ -2253,7 +2619,7 @@ function bedGuard(b) {
     const patName = pats.get(+a.patient) ? String(pats.get(+a.patient).name || '') : '';
     if (resName && patName && resName !== patName) { out.push({ kind: 'bed', id: +a.id, msg: 'السرير «' + (bed.name || a.bed) + '» محجوز لمريض تاني.' }); continue; }
     for (const o of eff.values()) {
-      if (!o || +o.id === +a.id || o.status !== 'active') continue;
+      if (!o || +o.id === +a.id || !admActive(o)) continue;
       if (+o.bed === +a.bed) { out.push({ kind: 'bed', id: +a.id, msg: 'السرير «' + (bed.name || a.bed) + '» اتسكّن من جهاز تاني في نفس اللحظة — اختر سريرًا تانيًا.' }); break; }
       if (+o.patient === +a.patient) { out.push({ kind: 'bed', id: +a.id, msg: 'المريض عنده تنويم مفتوح بالفعل على سرير تاني.' }); break; }
     }
@@ -2265,7 +2631,7 @@ function orGuard(b, u) {
   if (!inc.length) return [];
   const mins = t => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
   const dur = x => Math.max(15, Math.min(720, +((x || {}).durMin) || 120));
-  const dead = x => !x || x.canceled || x.status === 'cancelled' || x.deleted;
+  const dead = x => !x || x.canceled || x.status === 'cancelled' || x.status === 'canceled' || x.deleted;
   const eff = new Map(dbCollRows('surgeries').map(x => [+x.id, x]));
   for (const x of inc) if (x && x.id != null) eff.set(+x.id, x);
   for (const id of ((b.del && b.del.surgeries) || [])) eff.delete(+id);
@@ -2294,14 +2660,55 @@ function orGuard(b, u) {
   }
   return out;
 }
-function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGuard(b), orGuard(b, u)); }
+function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b, u), bedGuard(b), orGuard(b, u)); }
 
   if (p === '/api/save' && m === 'POST') {
     const b = await readBody(req);
     const saveId = String(b.saveId || '');
     if (!saveId) return send(res, 400, { ok: false, error: 'saveId مطلوب' });
-    const dup = st('SELECT 1 x FROM saves WHERE save_id=?').get(saveId);
-    if (dup) return send(res, 200, { ok: true, version: getVer(), dup: true });
+    /* saveId is scoped per user: another user's id can never suppress your save. */
+    const scopedSaveId = String(a.u.u) + '|' + saveId;
+    const dup = st('SELECT 1 x FROM saves WHERE save_id=?').get(scopedSaveId);
+    if (dup) return send(res, 200, { ok: true, version: getVer(), seq: chgSeq(), epoch: chgEpoch(), dup: true });
+    /* Shape + collection allowlist for EVERYONE (admin included): __proto__ /
+       constructor / unknown colls poisoned the state permanently. */
+    if (!b.ops || typeof b.ops !== 'object' || Array.isArray(b.ops)) b.ops = {};
+    if (!b.del || typeof b.del !== 'object' || Array.isArray(b.del)) b.del = {};
+    if (!b.meta || typeof b.meta !== 'object' || Array.isArray(b.meta)) b.meta = {};
+    const _META_OPS = ['govs', 'cfg', '_id', 'ids'];
+    for (const coll of Object.keys(b.ops)) {
+      if (_META_OPS.includes(coll)) { delete b.ops[coll]; if (b.newIds) delete b.newIds[coll]; continue; }
+      if (!isColl(coll)) return send(res, 400, { ok: false, error: 'مجموعة بيانات غير معروفة: ' + coll });
+      if (!Array.isArray(b.ops[coll])) return send(res, 400, { ok: false, error: 'بيانات غير صالحة: ' + coll });
+      const _seenIds = new Set();
+      for (const r of b.ops[coll]) {
+        if (r && typeof r === 'object') { delete r.__proto__; delete r.constructor; delete r.prototype; }
+        if (!r || typeof r !== 'object' || Array.isArray(r) || !Number.isInteger(+r.id) || +r.id < 1)
+          return send(res, 400, { ok: false, error: 'سجل غير صالح في ' + coll });
+        if (_seenIds.has(+r.id)) return send(res, 400, { ok: false, error: 'سجل مكرر في نفس الحفظة: ' + coll + ' #' + r.id });
+        _seenIds.add(+r.id);
+      }
+    }
+    for (const coll of Object.keys(b.del)) {
+      if (!isColl(coll)) return send(res, 400, { ok: false, error: 'مجموعة بيانات غير معروفة: ' + coll });
+      if (!Array.isArray(b.del[coll]) || b.del[coll].some(id => !Number.isInteger(+id) || +id < 1))
+        return send(res, 400, { ok: false, error: 'حذف غير صالح في ' + coll });
+    }
+    /* Audit is server-only: client audit rows are never stored as state (a forged
+       row could frame another user). They are kept in the server audit table,
+       stamped with the AUTHENTICATED user, inside the save transaction. */
+    b._clientAudit = Array.isArray(b.ops.audit) ? b.ops.audit.slice(0, 200) : [];
+    if (b.ops.audit) delete b.ops.audit;
+    if (b.del.audit && b.del.audit.length && !isAdmin(a.u))
+      return send(res, 403, { ok: false, error: 'سجل التدقيق ما بيتمسحش' });
+    if (b.del.audit) delete b.del.audit;
+    for (const _mk of ['cfg', 'govs', 'ids']) {
+      const _mv = b.meta[_mk];
+      if (_mv && typeof _mv === 'object') { delete _mv.__proto__; delete _mv.constructor; delete _mv.prototype; }
+    }
+    const _hasWork = Object.values(b.ops).some(v => v.length) || Object.values(b.del).some(v => v.length) ||
+      ['cfg', 'govs', 'ids'].some(k => b.meta[k] !== undefined);
+    if (!_hasWork) return send(res, 400, { ok: false, error: 'حفظة فاضية' });
     // منع تصادم الأرقام بين الأجهزة
     /* صلاحيات الكتابة: ممنوع تكتب في مجموعة ليست لديك صلاحية */
     if (!isAdmin(a.u)) {
@@ -2331,7 +2738,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
       const pages = userPages(a.u) || [];
       /* عدّادات الأرقام (fileno/invno/…) بتتحدث لأي مستخدم من غير صلاحية الإعدادات —
          من غيرها إنشاء مريض أو فاتورة كان بيرجع 403 ويفشل الحفظ كله. أي إعداد تاني لازم صلاحية. */
-      if (meta.cfg && !pages.includes('settings')) {
+      if (meta.cfg && !(pages.includes('settings') && hasAct(a.u, 'cfgEdit'))) {
         const _other = Object.keys(meta.cfg);
         delete b.meta.cfg;
         /* HMS: عدّادات الأرقام ملك السيرفر — أي قيمة جاية من جهاز بتتجاهل */
@@ -2340,7 +2747,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
         if (_other.length) skipped.push('cfg');
       }
       /* 0.36.138: المحافظات مرجع للقراءة بس — كانت بتفشّل حفظ الإقفال/الفاتورة عند غير المدير */
-      if (meta.govs && !pages.includes('settings')) { delete b.meta.govs; skipped.push('govs'); }
+      if (meta.govs && !(pages.includes('settings') && hasAct(a.u, 'cfgEdit'))) { delete b.meta.govs; skipped.push('govs'); }
       if (denied.length) {
         const uniq = Array.from(new Set(denied));
         try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'denyWrite', uniq.join(',')); } catch (_) {}
@@ -2371,7 +2778,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
       return send(res, 403, { ok: false, error: 'ممنوع السداد: ' + _mB.join('، ') + ' — لازم اعتماد الفرق من المدير أو مدير الحسابات بسبب مكتوب من شاشة فاتورة الشراء.' });
     }
     /* HMS: قفل السجل ملزم على السيرفر — اللي فاتح فاتورة/مريض للتعديل محدش يكتب فوقه */
-    for (const coll of ['invoices', 'patients']) {
+    for (const coll of ['invoices', 'patients', 'pays']) {
       const ids = [].concat(((b.ops && b.ops[coll]) || []).map(r => r && +r.id), ((b.del && b.del[coll]) || []).map(id => +id));
       for (const id of ids) {
         if (!id || !_recJson(coll, id)) continue;
@@ -2412,14 +2819,22 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
     /* 0.36.143: ترقيم المستندات على السيرفر — الرقم بيتحجز جوه الحفظ نفسه:
        مفيش تكرار (عداد ذري) ومفيش فجوات (لو الحفظ فشل بعد كده الرقم مش بيتحفظ معاه حاجة) */
     let _assigned = [];
+    const _revs = [];
     const HARD_COLLS = ['invoices','pays','refunds','expenses','moves','closings','supPays','claims','compPays','jrnl','charges','poRecvs','purchases','banks','payrolls'];
     const conflicts = [];
     const incoming = {};
     for (const coll in (b.ops || {})) for (const r of b.ops[coll]) if (r && r.id != null) incoming[coll + ':' + (+r.id)] = JSON.stringify(r);
     const ins = b.newIds || {};
     /* 0.36.197: الفاتورة الإلكترونية — ممنوع UUID مكرر أو رقمين عالميين لنفس الفاتورة */
+    const _eiSeenUuid = new Set(), _eiSeenInv = new Set();
     for (const r of (b.ops && b.ops.eiDocs) || []) {
-      if (!r || r.id == null || !r.uuid) continue;
+      if (!r || r.id == null) continue;
+      if (r.uuid && _eiSeenUuid.has(String(r.uuid)))
+        return send(res, 409, { ok: false, error: 'UUID مكرر في نفس الحفظة', guard: 'eiDup', uuid: r.uuid });
+      if (r.uuid && _eiSeenInv.has(+r.inv))
+        return send(res, 409, { ok: false, error: 'الفاتورة ليها UUID بالفعل في نفس الحفظة', guard: 'eiDup', uuid: r.uuid });
+      if (r.uuid) { _eiSeenUuid.add(String(r.uuid)); _eiSeenInv.add(+r.inv); }
+      if (!r.uuid) continue;
       const _ei = st("SELECT id,json FROM rec WHERE coll='eiDocs'").all();
       for (const x of _ei) {
         if (+x.id === +r.id) continue;
@@ -2434,10 +2849,16 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
       }
     }
     /* 0.36.196: إقفال اليوم من جهازين = إقفالة واحدة — رسالة واضحة برقم الإقفالة الأولى (حتى لو نفس الـid) */
+    const _closeSeen = new Set();
     for (const r of (b.ops && b.ops.closings) || []) {
       if (!r || r.id == null || r.canceled) continue;
       const _d = String(r.date || '').slice(0, 10), _sc = String(r.scope || 'day');
+      if (_closeSeen.has(_d + '|' + _sc)) {
+        return send(res, 409, { ok: false, error: 'إقفالتين لنفس اليوم في نفس الحفظة', guard: 'closing', version: getVer() });
+      }
+      _closeSeen.add(_d + '|' + _sc);
       const hit = st("SELECT id,json FROM rec WHERE coll='closings'").all().find(x => {
+        if (+x.id === +r.id) return false;   /* editing your own closing is not a duplicate */
         let o; try { o = JSON.parse(x.json); } catch (_) { return false; }
         if (o.canceled) return false;
         return String(o.date || '').slice(0, 10) === _d && String(o.scope || 'day') === _sc;
@@ -2483,8 +2904,15 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
         const merged = Object.assign({}, prev);
         const bad = [];
         for (const k of Object.keys(pset)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
           const cell = pset[k] || {};
           const cur = prev[k], want = cell.v, was = (cell.b === undefined ? null : cell.b);
+          /* Field-deletion tombstone: {del:true,b:<was>} removes the field. */
+          if (cell.del) {
+            if (cur === undefined) continue;
+            if (JSON.stringify(cur) === JSON.stringify(was)) { delete merged[k]; continue; }
+            bad.push({ k: k, mine: null, theirs: cur }); continue;
+          }
           if (JSON.stringify(cur) === JSON.stringify(want)) continue;
           if (JSON.stringify(cur === undefined ? null : cur) === JSON.stringify(was)) merged[k] = want;
           else bad.push({ k: k, mine: want, theirs: (cur === undefined ? null : cur) });
@@ -2509,10 +2937,12 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
           /* السيرفر ما اتغيرش عن الأساس — مفيش تعارض، بس نضمن إن الـrev طالع */
           if (myRev <= prevRev) r.rev = prevRev + 1;
         } else {
-          const overlap = mineF.filter(k => theirF.indexOf(k) >= 0);
+          const mineDel = Object.keys(base).filter(k => !_skipKeys[k] && !(k in r));
+          const overlap = mineF.concat(mineDel).filter(k => theirF.indexOf(k) >= 0);
           if (!overlap.length) {
             const merged = Object.assign({}, prev);
             mineF.forEach(k => { merged[k] = r[k]; });
+            mineDel.forEach(k => { delete merged[k]; });   /* deletion tombstone via base diff */
             merged.rev = prevRev + 1;
             Object.keys(r).forEach(k => { delete r[k]; });
             Object.assign(r, merged);
@@ -2588,6 +3018,19 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
             _assigned.push({ coll: coll, id: +w.id, no: row.no });
           }
         }
+        /* Duplicate receipt number on a NEW pay: server renumbers (RCP sequence)
+           instead of letting two receipts share one number. */
+        for (const r of ((b.ops && b.ops.pays) || [])) {
+          if (!r || r.id == null || !r.no || _recJson('pays', r.id)) continue;
+          const _dupNo = st("SELECT id FROM rec WHERE coll='pays' AND json_extract(json,'$.no')=? AND id<>?").get(String(r.no), +r.id) ||
+            ((b.ops.pays || []).some(x => x && +x.id !== +r.id && String(x.no || '') === String(r.no) && _recJson('pays', x.id)));
+          if (_dupNo) {
+            const yr = +(String(r.date || '').slice(0, 4)) || new Date().getFullYear();
+            const got = st('INSERT INTO docno(code,year,last) VALUES(?,?,1) ON CONFLICT(code,year) DO UPDATE SET last=last+1 RETURNING last').get('RCP', yr);
+            r.no = 'RCP-' + yr + '-' + String(got.last).padStart(4, '0');
+            _assigned.push({ coll: 'pays', id: +r.id, no: r.no });
+          }
+        }
         const up = st('INSERT INTO rec(coll,id,json) VALUES(?,?,?) ON CONFLICT(coll,id) DO UPDATE SET json=excluded.json');
         const dl = st('DELETE FROM rec WHERE coll=? AND id=?');
         for (const coll in (b.ops || {})) for (const r of b.ops[coll]) {
@@ -2610,17 +3053,41 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
           }
           const _row = Object.assign({}, r);
           try { delete _row._base; } catch (e) { }
-          _row.rev = +(r.rev || 0) || 1;
+          /* rev is server-assigned (prev+1): a forged rev=999999 can no longer
+             lock a record against every future legitimate save. */
+          const _prevRow = _recJson(coll, r.id);
+          _row.rev = (+((_prevRow && _prevRow.rev) || 0)) + 1;
+          _revs.push({ coll: String(coll), id: +r.id, rev: _row.rev });
           _row.updatedAt = nowISO();
           _row.updatedBy = (a.u && a.u.u) || '';
           up.run(String(coll), +r.id, JSON.stringify(_row)); n++;
         }
         for (const coll in (b.del || {})) for (const id of b.del[coll]) { dl.run(String(coll), +id); n++; }
         const meta = b.meta || {};
-        if (meta.cfg) metaSet('cfg', meta.cfg);
-        else if (b._cfgCounters) { const _c = metaGet('cfg') || {}; for (const k in b._cfgCounters) _c[k] = b._cfgCounters[k]; metaSet('cfg', _c); }
+        /* _cfgCounters is GONE: it let any authenticated user overwrite cfg.
+           Document counters are server-owned and can never rewind via cfg. */
+        if (meta.cfg && typeof meta.cfg === 'object' && !Array.isArray(meta.cfg)) {
+          const _oldCfg = metaGet('cfg') || {};
+          const _newCfg = Object.assign({}, meta.cfg);
+          for (const k of ['invno', 'fileno']) _newCfg[k] = Math.max(+_oldCfg[k] || 0, +_newCfg[k] || 0) || _newCfg[k];
+          metaSet('cfg', _newCfg);
+        }
         if (meta.govs) metaSet('govs', meta.govs);
-        if (meta.ids) metaSet('_id', meta.ids);
+        if (meta.ids && typeof meta.ids === 'object' && !Array.isArray(meta.ids)) {
+          /* _id counters: allowlisted keys only, monotonic, capped near real max id
+             (a poisoned counter would mint colliding/huge ids forever). */
+          const _cur = metaGet('_id') || {};
+          const _out = Object.assign({}, _cur);
+          for (const k of Object.keys(meta.ids)) {
+            if (!isColl(k)) continue;
+            const v = Math.floor(+meta.ids[k]);
+            if (!isFinite(v) || v < 0) continue;
+            let mx = 0;
+            try { mx = st('SELECT COALESCE(MAX(id),0) m FROM rec WHERE coll=?').get(k).m; } catch (_) {}
+            _out[k] = Math.max(+_cur[k] || 0, Math.min(v, mx + 10000));
+          }
+          metaSet('_id', _out);
+        }
         if (_assigned.length) {
           const _cfg = metaGet('cfg') || {}; let _chg = false;
           for (const [code, key] of [['INVNO', 'invno'], ['PATNO', 'fileno']]) {
@@ -2632,9 +3099,14 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
         /* HMS load-test fix: تصحيح أرقام الفواتير بس لما الحفظ يلمس فواتير فعلًا */
         const fixed = ((b.ops && b.ops.invoices) || (b.del && b.del.invoices)) ? fixInvoiceNumbers() : [];
         const version = bumpVer();
-        st('INSERT INTO saves(save_id,at) VALUES(?,?)').run(saveId, nowISO());
+        st('INSERT INTO saves(save_id,at) VALUES(?,?)').run(scopedSaveId, nowISO());
+        for (const _ca of (b._clientAudit || [])) {
+          try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u,
+            'client:' + String((_ca && (_ca.act || _ca.kind)) || 'audit').slice(0, 40),
+            JSON.stringify(_ca || {}).slice(0, 500)); } catch (_) {}
+        }
         st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'save', JSON.stringify({ n, version, fixed: fixed.length }));
-        return { ok: true, version, fixed, snapshot: preSnap || undefined, skipped: (b._skipped && b._skipped.length) ? b._skipped : undefined,
+        return { ok: true, version, seq: chgSeq(), epoch: chgEpoch(), revs: _revs.length ? _revs : undefined, fixed, snapshot: preSnap || undefined, skipped: (b._skipped && b._skipped.length) ? b._skipped : undefined,
           nos: (_assigned && _assigned.length) ? _assigned : undefined,
           merged: mergedOut.length ? mergedOut : undefined };
       });
@@ -2675,6 +3147,11 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
     return send(res, 200, { ok: true, rec: rec, version: getVer() });
   }
   if (p === '/api/verify' && m === 'POST') {
+    const _vk = String(a.u.u).toLowerCase() + '|' + String((req.socket && req.socket.remoteAddress) || '');
+    const _vt = VERIFY_TRIES.get(_vk) || { n: 0, at: 0 };
+    if (Date.now() - _vt.at > 60000) { _vt.n = 0; _vt.at = Date.now(); }
+    if (_vt.n >= 10) return send(res, 429, { ok: false, error: 'محاولات كتير — استنى دقيقة' });
+    _vt.n++; _vt.at = _vt.at || Date.now(); VERIFY_TRIES.set(_vk, _vt);
     const b = await readBody(req);
     const row = st('SELECT json FROM users WHERE u=?').get(a.u.u);
     const u = row ? JSON.parse(row.json) : null;
@@ -2763,6 +3240,28 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
       const b = await readBody(req);
       const incoming = Array.isArray(b.users) ? b.users : [];
       const firstRun = usersCount() === 0;
+      /* Never wipe the user table: empty list / no enabled hospital admin = refused. */
+      if (!incoming.length) return send(res, 400, { ok: false, error: 'قائمة المستخدمين فاضية — الحفظ اترفض عشان الحسابات ما تتمسحش' });
+      if (!incoming.some(x => x && x.role === 'admin' && !x.disabled))
+        return send(res, 400, { ok: false, error: 'لازم يفضل مدير مستشفى واحد على الأقل مفعّل' });
+      const _ROLES = ['admin','dev','reception','doctor','nurse','pharmacist','lab','radiology','purch','cashier','fin','hr','quality','maint','claims','user','nursing'];
+      const _seenU = new Set();
+      for (const x of incoming) {
+        if (!x || typeof x !== 'object') return send(res, 400, { ok: false, error: 'بيانات مستخدم غير صالحة' });
+        const un = String(x.u || '').trim();
+        if (!/^[^\s\x00-\x1f]{2,40}$/.test(un)) return send(res, 400, { ok: false, error: 'اسم مستخدم غير صالح: ' + un });
+        if (_seenU.has(un.toLowerCase())) return send(res, 400, { ok: false, error: 'اسم مستخدم مكرر: ' + un });
+        _seenU.add(un.toLowerCase());
+        x.u = un;
+        if (!_ROLES.includes(String(x.role || ''))) return send(res, 400, { ok: false, error: 'دور غير معروف للمستخدم ' + un });
+        x.name = String(x.name || un).slice(0, 80);
+        if (x.hash != null && x.hash !== '' && !/^[0-9a-f]{64}$/i.test(String(x.hash))) return send(res, 400, { ok: false, error: 'بيانات كلمة سر غير صالحة للمستخدم ' + un });
+        if (x.salt != null && x.salt !== '' && !/^[0-9a-f]{16,64}$/i.test(String(x.salt))) return send(res, 400, { ok: false, error: 'بيانات كلمة سر غير صالحة للمستخدم ' + un });
+        const _pg = (x.perm && Array.isArray(x.perm.pages)) ? x.perm.pages.filter(v => typeof v === 'string').slice(0, 200) : [];
+        const _ac = (x.perm && Array.isArray(x.perm.acts)) ? x.perm.acts.filter(v => typeof v === 'string').slice(0, 200) : [];
+        x.perm = { pages: _pg, acts: _ac };
+        x.disabled = !!x.disabled;
+      }
       if (!firstRun && a.u.role !== 'admin' && !isDev(a.u)) return send(res, 403, { ok: false, error: 'المستخدمين للمدير بس' });
       /* 0.36.93: حساب المطور مش بيتعمل ولا بيتشال من أي حد غير المطور */
       const _devCaller = isDev(a.u);
@@ -2811,7 +3310,7 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
         }
       } catch (_) {}
       st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), a.u.u, 'users', JSON.stringify({ n: incoming.length }));
-      return send(res, 200, { ok: true, users: listUsers(false) });
+      return send(res, 200, { ok: true, users: visUsers(a.u) });   /* never leak the dev account */
     }
   }
 
@@ -2860,15 +3359,21 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
     catch (e) { return send(res, /مش نسخة/.test(String(e.message)) ? 400 : 500, { ok: false, error: e.message }); }
   }
 
-  if (p === '/api/backup-done' && m === 'POST') { metaSet('backupAt', Date.now()); return send(res, 200, { ok: true }); }
+  if (p === '/api/backup-done' && m === 'POST') {
+    if (!isAdmin(a.u)) return send(res, 403, { ok: false, error: 'للمدير بس' });
+    metaSet('backupAt', Date.now()); return send(res, 200, { ok: true });
+  }
 
   if (p === '/api/status') {
     return send(res, 200, {
       ok: true, ver: APP_VER, version: getVer(), user: a.u.u, role: a.u.role,
       users: usersCount(), invoices: st("SELECT COUNT(*) n FROM rec WHERE coll='invoices'").get().n,
       patients: st("SELECT COUNT(*) n FROM rec WHERE coll='patients'").get().n,
-      backupAt: metaGet('backupAt') || null, db: DBF, size: (fs.statSync(DBF).size / 1048576).toFixed(1) + ' MB',
-      dbHealth: DB_HEALTH || metaGet('dbHealth') || null
+      backupAt: metaGet('backupAt') || null,
+      /* DB path/size/health are admin-only detail */
+      db: isAdmin(a.u) ? DBF : undefined,
+      size: isAdmin(a.u) ? (fs.statSync(DBF).size / 1048576).toFixed(1) + ' MB' : undefined,
+      dbHealth: isAdmin(a.u) ? (DB_HEALTH || metaGet('dbHealth') || null) : undefined
     });
   }
 
@@ -2883,32 +3388,39 @@ function saveGuards(b, u) { return [].concat(stockGuard(b), apptGuard(b), bedGua
 function doRestore(p2, who, note) {
   const d = p2 && p2.data;
   if (!d || !Array.isArray(d.patients)) throw new Error('الملف ده مش نسخة من البرنامج');
+  const _hasUsers = !!(p2.users && Array.isArray(p2.users.users) && p2.users.users.length);
+  const _ru = _hasUsers ? restoreUsersOrThrow(p2.users.users) : null;
+  /* JSON restore takes a unique safety snapshot first, like DB restore. */
+  const _safety = lbSnapshot({ unique: true });
   tx(() => {
+    metaSet('chgOff', 1);
     st('DELETE FROM rec').run();
     st('DELETE FROM meta WHERE k IN (?,?,?)').run('cfg', 'govs', '_id');
     const up = st('INSERT INTO rec(coll,id,json) VALUES(?,?,?) ON CONFLICT(coll,id) DO UPDATE SET json=excluded.json');
     for (const coll of Object.keys(d)) {
       if (coll === 'cfg' || coll === 'govs' || coll === '_id') continue;
+      if (!isColl(coll)) continue;   /* allowlist: __proto__/unknown colls dropped */
       if (!Array.isArray(d[coll])) continue;
-      for (const r of d[coll]) if (r && r.id != null) up.run(coll, +r.id, JSON.stringify(r));
+      for (const r of d[coll]) if (r && typeof r === 'object' && Number.isInteger(+r.id) && +r.id >= 1) up.run(coll, +r.id, JSON.stringify(r));
     }
-    if (d.cfg) metaSet('cfg', d.cfg);
-    if (d.govs) metaSet('govs', d.govs);
-    if (d._id) metaSet('_id', d._id);
-    if (p2.users && Array.isArray(p2.users.users) && p2.users.users.length) {
-      const _keepDev = st('SELECT json FROM users').all().map(r => JSON.parse(r.json)).filter(u => u.role === 'dev');
+    if (d.cfg && typeof d.cfg === 'object') metaSet('cfg', d.cfg);
+    if (d.govs && typeof d.govs === 'object') metaSet('govs', d.govs);
+    if (d._id && typeof d._id === 'object') metaSet('_id', d._id);
+    if (_ru) {
       st('DELETE FROM users').run();
       const put = st('INSERT INTO users(u,json) VALUES(?,?)');
-      for (const u of p2.users.users) if (u && u.u) put.run(String(u.u), JSON.stringify(u));
-      for (const d of _keepDev) if (!p2.users.users.some(x => x && String(x.u || '').toLowerCase() === String(d.u).toLowerCase())) put.run(String(d.u), JSON.stringify(d));
+      for (const u of _ru.clean) put.run(String(u.u), JSON.stringify(u));
+      for (const dv of _ru.devRows) put.run(String(dv.u), JSON.stringify(dv));
     }
     metaSet('backupAt', Date.now());
     bumpVer();
-    try { db.exec('DELETE FROM sessions'); db.exec('DELETE FROM sess_dev'); } catch (_) {}
-    st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), who, 'restore', JSON.stringify({ at: p2.at || null, from: note || 'file' }));
+    invalidateAllSessions();
+    resetDocno();
+    st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), who, 'restore', JSON.stringify({ at: p2.at || null, from: note || 'file', safety: _safety.name }));
   });
+  resetChg();
   log('restore by', who, note || 'file');
-  return { version: getVer() };
+  return { version: getVer(), safety: _safety.name };
 }
 
 /* ---------- السحابة: نسخة يومية مشفّرة على مشروع Firebase بتاعه ---------- */
@@ -2961,8 +3473,23 @@ const USE_HTTPS = fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY);
 if (process.env.NH_HTTPS === '1' && !USE_HTTPS) { console.error('NH_HTTPS=1 but TLS cert/key missing: ' + TLS_CERT); process.exit(2); }
 const SCHEME = USE_HTTPS ? 'https' : 'http';
 const _handler = (req, res) => {
+  try { _handlerInner(req, res); }
+  catch (e) {
+    /* A malformed request must never take the process down (unauth crash audit). */
+    try { log('request error:', e && e.message); } catch (_) {}
+    try {
+      if (!res.headersSent) { res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); res.end('{"ok":false,"error":"bad request"}'); }
+      else res.end();
+    } catch (_) {}
+  }
+};
+const _handlerInner = (req, res) => {
   const url = new URL(req.url, 'http://x');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'");
+  if (USE_HTTPS) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   if (url.pathname.startsWith('/api/')) {
     handleApi(req, res, url).catch(e => {
       const code = e.code && e.code >= 400 && e.code < 600 ? e.code : 500;
@@ -2986,6 +3513,10 @@ const _handler = (req, res) => {
 const server = USE_HTTPS
   ? https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, _handler)
   : http.createServer(_handler);
+server.headersTimeout = 30000;
+server.requestTimeout = 600000;   /* large backup uploads on a slow LAN still finish */
+server.keepAliveTimeout = 5000;
+server.on('clientError', (e, sock) => { try { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch (_) {} });
 if (!USE_HTTPS && process.env.NH_HOST !== '127.0.0.1') log('!! WARNING: HTTP without encryption on LAN — run: node gen-cert.js');
 
 function lanAddresses() {
@@ -3161,7 +3692,7 @@ function findOtherDbs() {
 }
 let DB_WARN = null;
 /* 0.36.112: فحص سلامة قاعدة البيانات عند كل إقلاع — لو فيه تلف بنرجّع آخر نسخة سليمة ونقول للمستخدم */
-let DB_HEALTH = _recovered ? { at: nowISO(), db: DBF, ok: true, restoredFrom: _recovered.file, prevDetail: _recovered.why } : null;
+let DB_HEALTH = _recovered ? { at: nowISO(), db: DBF, ok: null, restoredFrom: _recovered.file, prevDetail: _recovered.why } : null; /* ok only after integrity_check actually passes */
 function dbIntegrity() {
   try {
     const r = db.prepare('PRAGMA integrity_check').all();
@@ -3170,32 +3701,39 @@ function dbIntegrity() {
   } catch (e) { return { ok: false, detail: e.message }; }
 }
 function bootIntegrityCheck() {
-  const h = dbIntegrity();
+  /* Read-only check on a SEPARATE connection. The old code copied a backup over
+     the live DB file (open WAL and all) and then reported ok:true — that could
+     corrupt a healthy database. Now: if corrupt, leave a marker and restart;
+     the restore runs before DB open on the next boot (see integrity-restore.json). */
+  let h;
+  try {
+    const ro = new DatabaseSync(DBF, { readOnly: true });
+    try {
+      const r = ro.prepare('PRAGMA integrity_check').all();
+      const txt = (r && r.length ? (r[0].integrity_check || Object.values(r[0])[0]) : '') + '';
+      h = { ok: txt.toLowerCase() === 'ok', detail: txt.slice(0, 200) };
+    } finally { try { ro.close(); } catch (_) {} }
+  } catch (e) { h = { ok: false, detail: e.message }; }
   DB_HEALTH = Object.assign({}, DB_HEALTH || {}, { at: nowISO(), db: DBF }, h);
   try { metaSet('dbHealth', DB_HEALTH); } catch (_) { }
-  if (h.ok) { log('db integrity: ok'); return; }
+  if (h.ok) { log('db integrity: ok'); return DB_HEALTH; }
   log('!! DB INTEGRITY FAILED: ' + h.detail);
   try { st('INSERT INTO audit(at,u,kind,detail) VALUES(?,?,?,?)').run(nowISO(), 'system', 'dbCorrupt', h.detail); } catch (_) { }
-  /* بنجرّب نسترجع من آخر نسخة سليمة عندنا (محلية مشفرة) */
+  /* Restart at most once an hour for this — a persistently corrupt DB with no
+     usable backup must stay up (health reports NOT ok) instead of loop-restarting. */
+  const lastF = path.join(DATA, 'integrity-last-restart.json');
+  let lastAt = 0;
+  try { lastAt = +JSON.parse(fs.readFileSync(lastF, 'utf8')).at || 0; } catch (_) {}
+  if (Date.now() - lastAt < 3600 * 1000) { log('!! integrity restart suppressed (already tried within the hour)'); return DB_HEALTH; }
   try {
-    const cands = fs.readdirSync(BKD).filter(f => /^nahhas-\d{4}-\d{2}-\d{2}\.db\.nhbak$/.test(f)).sort().reverse();
-    for (const f of cands) {
-      const p2 = bkkey.open(fs.readFileSync(path.join(BKD, f)));
-      if (!p2 || p2.length < 100) continue;
-      const tmp = path.join(BKD, '.restore-corrupt-' + Date.now() + '.db');
-      fs.writeFileSync(tmp, p2);
-      const c2 = dbCountsOf(tmp);
-      if (!c2 || !c2.rows) { try { fs.rmSync(tmp, { force: true }); } catch (_) { } continue; }
-      try { if (fs.existsSync(DBF)) fs.copyFileSync(DBF, DBF + '.corrupt-' + Date.now()); } catch (_) { }
-      try { fs.copyFileSync(tmp, DBF); } catch (e) { log('restore corrupt failed: ' + e.message); }
-      try { fs.rmSync(tmp, { force: true }); } catch (_) { }
-      try { fs.rmSync(DBF + '-wal', { force: true }); } catch (_) { }
-      try { fs.rmSync(DBF + '-shm', { force: true }); } catch (_) { }
-      DB_HEALTH = Object.assign({ at: nowISO(), db: DBF, ok: true, restoredFrom: f, prevDetail: h.detail }, {});
-      log('db restored from backup after corruption: ' + f + ' rows=' + c2.rows);
-      return DB_HEALTH;
-    }
-  } catch (e) { log('corrupt restore failed: ' + e.message); }
+    fs.writeFileSync(path.join(DATA, 'integrity-restore.json'), JSON.stringify({ at: nowISO(), detail: h.detail }), 'utf8');
+    fs.writeFileSync(lastF, JSON.stringify({ at: Date.now() }), 'utf8');
+    const ch = require('child_process').spawn(process.execPath, process.argv.slice(1),
+      { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true, env: process.env });
+    ch.unref();
+    log('!! restarting to restore DB from newest backup before open');
+    setTimeout(() => process.exit(0), 500);
+  } catch (e) { log('integrity restart failed: ' + e.message); }
   return DB_HEALTH;
 }
 function bootDbCheck() {

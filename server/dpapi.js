@@ -41,9 +41,11 @@ function protect(text) {
   } catch (e) { return null; }
 }
 
+const _b64ok = v => typeof v === 'string' && v.length >= 8 && v.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(v);
 function unprotect(enc) {
   const s = String(enc == null ? '' : enc);
   if (s.indexOf('dpapi:') !== 0 || !WIN) return null;
+  if (!_b64ok(s.slice(6))) return null;   /* never interpolate unvalidated text into PowerShell */
   lastError = '';
   try {
     const b64 = s.slice(6);
@@ -82,6 +84,7 @@ function protectMachine(text) {
 function unprotectMachine(enc) {
   const s = String(enc == null ? '' : enc);
   if (s.indexOf('dpapi-machine:') !== 0 || !WIN) return null;
+  if (!_b64ok(s.slice(14))) return null;
   try {
     const b64 = s.slice(14);
     const out = psRun(

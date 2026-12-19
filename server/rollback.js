@@ -54,6 +54,17 @@ const DBFILE = (function () {
   return 'nahhas.db';
 })();
 const DBFILES = [DBFILE, DBFILE + '-wal', DBFILE + '-shm'];
+/* Job paths are validated before anything is touched: backups must live under
+   the data dir, and the program backup must exist and look like our program. */
+function _under(p, base) {
+  const a = path.normalize(String(p || '')), b = path.normalize(String(base || ''));
+  return a === b || a.startsWith(b + path.sep);
+}
+if (!ROOT || !DATA || !_under(PROGBK, DATA) || !_under(DATABK, DATA) ||
+    !fs.existsSync(path.join(PROGBK, 'server.js')) || !fs.existsSync(DATABK)) {
+  log('rollback refused: job paths outside data dir or backup incomplete');
+  process.exit(2);
+}
 
 (async () => {
   log('rollback helper start: from ' + FROM + ' to ' + TO + ' root=' + ROOT + ' prog=' + PROGBK + ' data=' + DATABK + ' port=' + PORT);
@@ -85,8 +96,28 @@ const DBFILES = [DBFILE, DBFILE + '-wal', DBFILE + '-shm'];
     /* 2) ملفات البرنامج القديمة */
     copyTree(PROGBK, ROOT, SKIP);
     log('program files restored from ' + PROGBK);
-    startServer();
-    log('rollback done OK -> ' + TO);
+    const _pid = startServer();
+    /* Verify the rolled-back server actually answers before declaring success. */
+    let _healthy = false;
+    for (let k = 0; k < 40 && !_healthy; k++) {
+      await sleep(750);
+      _healthy = await new Promise(resolve => {
+        const req = require('http').get({ host: '127.0.0.1', port: PORT, path: '/api/hello', timeout: 1200 }, res => {
+          let b = ''; res.setEncoding('utf8');
+          res.on('data', d => { b += d; });
+          res.on('end', () => { try { resolve(JSON.parse(b).app === 'nahhas-server'); } catch (_) { resolve(false); } });
+        });
+        req.on('timeout', () => { req.destroy(); resolve(false); });
+        req.on('error', () => resolve(false));
+      });
+    }
+    try {
+      const d = path.join(DATA, 'update');
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, 'last-result.json'),
+        JSON.stringify({ ok: _healthy, at: new Date().toISOString(), from: FROM, to: TO, mode: 'rollback', pid: _pid }, null, 2), 'utf8');
+    } catch (_) {}
+    log('rollback done -> ' + TO + ' healthy=' + _healthy);
   } catch (e) {
     log('rollback failed: ' + (e && e.message) + ' — putting current data back');
     if (snapOk) {
