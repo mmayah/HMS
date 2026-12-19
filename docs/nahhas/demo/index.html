@@ -1,0 +1,113 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مستشفى النحاس التخصصي — إدارة</title><meta name="theme-color" content="#2C58B7"><link rel="icon" href="img/favicon.png"><link rel="apple-touch-icon" href="img/icon-192.png"><link rel="manifest" href="manifest.json"><link rel="stylesheet" href="fonts.css?v=0.36.199"><link rel="stylesheet" href="style.css?v=0.36.199"></head><body>
+<header><div class="brandwrap"><img src="img/icon-192.png" alt="" class="blogo"><span class="btxt"><h1 id="brand">مستشفى النحاس التخصصي</h1><small>EL NAHAS SPECIALIZED HOSPITAL</small></span></div><span class="hbtns"><button class="bell" onclick="quickBackup()" title="نسخة احتياطية على جهازك">💾</button><button class="bell" onclick="logout()" title="خروج / تبديل مستخدم">🔒</button></span><nav id="nav"></nav><button class="mnu bell" onclick="drOpen()" aria-label="القائمة"></button></header><div id="tick" class="noprint" aria-live="off"><span class="tick-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 16H6l1.6-2.4V10a4.4 4.4 0 0 1 8.8 0v3.6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg></span><div class="tick-track" id="tick-track"></div></div><div id="dback" onclick="drClose()"></div><aside id="drawer" aria-hidden="true"></aside><nav id="bnav"></nav><main id="app"><div class="gate"><h2>🏥 مستشفى النحاس التخصصي</h2><p class="hint">جاري التحميل...</p></div></main>
+<script>
+/* 0.36.115: حارس لوب إعادة التحميل — لو الصفحة عملت reload أكتر من مرتين في 10 ثواني بنوقف ونقول للمستخدم */
+(function(){
+ try{
+  var K='hms.reloads', now=Date.now(), a=[];
+  try{a=JSON.parse(sessionStorage.getItem(K)||'[]')||[]}catch(e){a=[]}
+  a=a.filter(function(t){return now-t<10000});
+  window.__nhLoop=(a.length>=2);
+  if(!window.__nhLoop){a.push(now);try{sessionStorage.setItem(K,JSON.stringify(a))}catch(e){}}
+ }catch(e){window.__nhLoop=false}
+ window.NH_RELOAD=function(){
+  if(window.__nhLoop){
+   try{
+    var b=document.getElementById('nh-loopbar');
+    if(!b){b=document.createElement('div');b.id='nh-loopbar';
+     b.style['cssText']='position:fixed;inset-inline:0;top:0;z-index:99999;background:#B42318;color:#fff;padding:12px 16px;text-align:center;font:700 14px/1.6 Cairo,system-ui,Tahoma,sans-serif;direction:rtl;box-shadow:0 2px 10px rgba(0,0,0,.25)';
+     b.innerHTML='فيه نسخة قديمة مخزنة في المتصفح. اضغط لتحديث الصفحة من الشبكة. '
+      +'<button onclick="NH_HARD_RELOAD()" style="margin-inline-start:10px;font:inherit;background:#fff;color:#B42318;border:0;border-radius:8px;padding:4px 12px;cursor:pointer">تحديث الصفحة</button>';
+     document.body.insertBefore(b,document.body.firstChild)}
+   }catch(e){}
+   return false;
+  }
+  try{location.reload()}catch(e){}
+  return true;
+ };
+ /* لو دخلنا والصفحة أصلاً في لوب: نمسح الكاش والـSW مرة واحدة بس في الجلسة، وبعدها نعرض الرسالة بدل اللف */
+ window.addEventListener('DOMContentLoaded',function(){
+  try{
+   if(!window.__nhLoop)return;
+   if(!sessionStorage.getItem('hms.hard')){
+    sessionStorage.setItem('hms.hard','1');
+    try{if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations)navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){try{r.unregister()}catch(e){}})})}catch(e){}
+    try{if(window.caches&&caches.keys)caches.keys().then(function(ks){ks.forEach(function(k){try{caches.delete(k)}catch(e){}})})}catch(e){}
+    setTimeout(function(){location.replace(location.pathname+'?fresh='+Date.now())},150);
+    return;
+   }
+   window.NH_RELOAD();
+  }catch(e){}
+ });
+ window.NH_HARD_RELOAD=function(){
+  try{localStorage.removeItem('hms.reloads')}catch(e){}
+  try{sessionStorage.removeItem('hms.reloads')}catch(e){}
+  try{if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations)navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){try{r.unregister()}catch(e){}})})}catch(e){}
+  try{if(window.caches&&caches.keys)caches.keys().then(function(ks){ks.forEach(function(k){try{caches.delete(k)}catch(e){}})})}catch(e){}
+  location.replace(location.pathname+'?fresh='+Date.now());
+ };
+})();
+(function(){
+ function box(){return document.getElementById('app')}
+ function gate(html){var a=box();if(a)a.innerHTML=html}
+ var polling=false;
+ function poll(){
+  if(polling)return;polling=true;
+  var w=document.getElementById('nh-wait');
+  (function tick(){
+   fetch('/api/hello?t='+Date.now(),{cache:'no-store'}).then(function(r){
+    if(r&&r.ok){NH_RELOAD();return}
+    if(w)w.textContent='بحاول أوصل للسيرفر… (لسه مش شغال)';
+    setTimeout(tick,3000);
+   }).catch(function(){
+    if(w)w.textContent='بحاول أوصل للسيرفر… (لسه مش شغال)';
+    setTimeout(tick,3000);
+   });
+  })();
+ }
+ function down(){
+  gate('<div class="gate"><img src="img/logo.png" class="gate-logo" alt="">'
+   +'<h2>البرنامج مش شغال — شغّل Nahhas.exe</h2>'
+   +'<p class="hint">الصفحة مش لاقية السيرفر اللي شغّال عليه البرنامج.</p>'
+   +'<ol class="hint" style="display:inline-block;text-align:right;margin:12px auto 0;line-height:2">'
+   +'<li>روح للكمبيوتر اللي عليه البرنامج (جهاز السيرفر).</li>'
+   +'<li>دوس دبل كليك على <b>Nahhas.exe</b> (أو أيقونة المستشفى على الديسكتوب).</li>'
+   +'<li>استنى ثانيتين — الصفحة دي هتفتح لوحدها من غير ما تعمل حاجة.</li></ol>'
+   +'<p class="hint" id="nh-wait" style="margin-top:14px">بحاول أوصل للسيرفر…</p>'
+   +'<p class="hint" dir=ltr style="opacity:.65">'+location.host+'</p></div>');
+  poll();
+ }
+ function failed(msg){
+  gate('<div class="gate"><img src="img/logo.png" class="gate-logo" alt=""><h2>البرنامج مش راضية تفتح</h2>'
+   +'<p class="hint">'+msg+'</p>'
+   +'<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:14px">'
+   +'<button class="add" onclick="location.reload()">إعادة المحاولة</button>'
+   +'<button class="add grey" onclick="NH_FRESH()">مسح الكاش وإعادة التحميل</button></div></div>');
+ }
+ function probe(){
+  var done=false;
+  var to=setTimeout(function(){if(done)return;done=true;down()},5000);
+  fetch('/api/hello?t='+Date.now(),{cache:'no-store'}).then(function(r){
+   if(done)return;done=true;clearTimeout(to);
+   failed('السيرفر شغال، بس البرنامج نفسه مش راضي يتحمل. جرّب «مسح الكاش وإعادة التحميل».');
+  }).catch(function(){
+   if(done)return;done=true;clearTimeout(to);down();
+  });
+ }
+ window.__nhDown=down;window.__nhProbe=probe;
+ window.NH_FRESH=function(){
+  try{if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations)navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister()})})}catch(e){}
+  try{if(window.caches&&caches.keys)caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k)})})}catch(e){}
+  location.replace(location.pathname+'?fresh='+Date.now());};
+ /* الشاشة دي للتحميل بس — مش لأي فورم. أول ما البرنامج يرسم شاشة الدخول/التسجيل
+    أو أي شاشة تانية، بنسيبها في حالها ومش بنلمسها. */
+ function loading(){var a=box();if(!a)return false;var g=a.querySelector('.gate');if(!g)return false;
+  return g.textContent.indexOf('جاري التحميل')>=0;}
+ window.addEventListener('error',function(e){
+  if(loading())failed('حصل خطأ أثناء التحميل: '+((e&&e.message)||'غير معروف'));});
+ setTimeout(function(){ if(loading())probe(); },8000);
+ setTimeout(function(){ if(loading())probe(); },20000);
+})();
+</script>
+<script src="vendor/sweetalert2.all.min.js"></script><script src="qrcode.js?v=0.36.199"></script><script src="vendor/jsbarcode.min.js?v=0.36.199"></script><script src="demo-data.js?v=0.36.199"></script><script src="demo-seed.js?v=0.36.199"></script><script src="app.js?v=0.36.199"></script><script type="module" src="cloud.js?v=0.36.199"></script></body></html>
