@@ -48,8 +48,8 @@ ok('backup: schedule visible to manager, not dev-only',
 ok('chat: identity from login, no name picker', !APP.includes('مين انت؟'));
 ok('device: new device pending approval, first device auto-approved',
   server.includes("status: d.status || 'approved'") && server.includes('pending'));
-ok('version: 0.36.222 consistent', APP.includes("APP_VER='0.36.222'") &&
-  JSON.parse(read('package.json')).version === '0.36.222');
+const _ver=(APP.match(/APP_VER='([0-9.]+)'/)||[])[1];
+ok('version consistent app/package', !!_ver && JSON.parse(read('package.json')).version === _ver);
 
 console.log(`\nregression-moh-pc: ${pass}/${pass + fail}`);
 process.exit(fail ? 1 : 0);

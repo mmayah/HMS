@@ -742,7 +742,52 @@
   if (Array.isArray(D.users)) { _ensureDemoDoctor(D.users); _ensureDemoChat(D.users); }
   if (D.state) _hmsClean(D.state);
   if (D.state) _slimDemo(D.state);
+
+  /* 0.36.230: أقسام اختيارية — في الديمو مفعّلة بأمثلة، وفي السيرفر الحقيقي مقفولة
+     افتراضيًا لحد ما مدير المستشفى يفعّلها من إدارة الوحدات. */
+  function _seedDepts(st) {
+    if (!st || (st.cfg && st.cfg._deptSeed)) return;
+    st.cfg = st.cfg || {}; st.cfg._deptSeed = 1;
+    st.cfg.mods = st.cfg.mods || {};
+    ['bloodbank','cssd','transport'].forEach(function (k) { st.cfg.mods[k] = 1; });
+    var d = refDate || '2026-12-19';
+    function plus(n) { var x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+    var who = 'مدير النظام';
+    st.bloodUnits = st.bloodUnits || [];
+    [['BB-101','O+','كرات دم حمراء',21],['BB-102','O-','كرات دم حمراء',14],['BB-103','A+','بلازما',40],
+     ['BB-104','B+','كرات دم حمراء',5],['BB-105','AB+','صفائح',3],['BB-106','A-','دم كامل',18]
+    ].forEach(function (u, i) {
+      if (!st.bloodUnits.some(function (x) { return x.no === u[0]; }))
+        st.bloodUnits.push({ id: 900001 + i, no: u[0], group: u[1], comp: u[2], expiry: plus(u[3]),
+          source: 'تبرع', status: 'متاح', date: d, by: who, createdBy: who });
+    });
+    st.bloodIssues = st.bloodIssues || [];
+    st.cssdCycles = st.cssdCycles || [];
+    [['CSSD-01','طقم قيصرية','العمليات','تعقيم'],['CSSD-02','طقم عظام','العمليات','غسيل وتطهير'],
+     ['CSSD-03','أدوات طوارئ','الطوارئ','جاهز للتسليم']].forEach(function (c, i) {
+      if (!st.cssdCycles.some(function (x) { return x.code === c[0]; }))
+        st.cssdCycles.push({ id: 900101 + i, code: c[0], setName: c[1], from: c[2], stage: c[3],
+          date: d, at: '10:00', log: [{ stage: 'استلام', at: d + 'T09:00:00', by: who },
+          { stage: c[3], at: d + 'T10:00:00', by: who }], by: who, createdBy: who });
+    });
+    st.transportReqs = st.transportReqs || [];
+    if (!st.transportReqs.length) {
+      var p0 = (st.patients || [])[0] || {};
+      st.transportReqs.push({ id: 900201, kind: 'خارجي', patient: p0.id || 0, from: 'العناية المركزة',
+        to: 'مستشفى الجامعة', car: 'س ع 1234', driver: 'عم حسن', status: 'في الطريق',
+        date: d, at: '11:30', by: who, createdBy: who });
+      st.transportReqs.push({ id: 900202, kind: 'داخلي', patient: 0, from: 'الطوارئ', to: 'الأشعة',
+        car: '', driver: '', status: 'جديد', date: d, at: '12:00', by: who, createdBy: who });
+    }
+    st.safetyEvents = st.safetyEvents || [];
+    if (!st.safetyEvents.length) {
+      st.safetyEvents.push({ id: 900301, kind: 'حدث سلامة', dept: 'العناية المركزة', patient: 0,
+        desc: 'ملاحظة جولة سلامة: إعادة تدريب على غسيل الأيدي', severity: 'بسيطة', status: 'مفتوح',
+        date: d, at: '09:30', by: who, createdBy: who });
+    }
+  }
   if (D.state) _seedChat(D.state);
+  if (D.state) _seedDepts(D.state);
   if (refDate && D.state) _freshPats(D.state);
   /* تهيئة الذاكرة الفورية قبل إقلاع التطبيق */
   [UK, SK, 'hms.demo', 'hms.demo.ver'].forEach(function (k) {

@@ -958,6 +958,11 @@ const COLL_PAGES = {
   auths: ['insurance', 'claims'],
   waLog: ['patients','invoices','queue','lab','rad'],
   shiftHandovers: ['nursing','inpatient','er','invoices','queue'],
+  bloodUnits: ['bloodbank','lab','or','er','nursing'],
+  bloodIssues: ['bloodbank','lab','or','er','nursing'],
+  cssdCycles: ['cssd','or','nursing','lab'],
+  transportReqs: ['ambulance','er','reception','queue'],
+  safetyEvents: ['quality','infection','incidents'],
   patients: ['patients', 'queue', 'inpatient', 'er', 'or', 'lab', 'pharmacy', 'invoices', 'nursing', 'claims', 'insurance'],
   charges: ['patients', 'invoices', 'accounts'],
   allergies: ['patients'],
@@ -1663,8 +1668,15 @@ const MOD_COLLS = {
   hr: ['employees', 'att', 'payrolls', 'leaves', 'ot', 'pen', 'empDocs'],
   accounts: ['accounts', 'banks', 'jrnl', 'advances'],
   reports: [],
-  incidents: ['incidents']
+  safety: ['incidents','infection','quality','safetyEvents'],
+  deviceqr: ['maintenance','calibration'],
+  bloodbank: ['bloodUnits','bloodIssues'],
+  cssd: ['cssdCycles'],
+  transport: ['ambulance','transportReqs']
 };
+/* 0.36.230: وحدات مقفولة افتراضيًا — بياناتها ما تتبعتش لأي حد لحد ما المدير يفعّلها (1)،
+   وقفلها بيخفي البيانات من غير ما يمسحها من القاعدة. */
+const MOD_OFF_DEFAULT = new Set(['bloodbank','cssd','transport','shareholders','boardmtg','einvoice']);
 function effMods(stObj) {
   const m = stObj && stObj.cfg && stObj.cfg.mods;
   if (m && typeof m === 'object') return m;
@@ -1673,8 +1685,11 @@ function effMods(stObj) {
 }
 function offColls(mods) {
   const off = new Set();
-  if (!mods) return off;
-  for (const k in MOD_COLLS) if (mods[k] === 0 || mods[k] === false) for (const c of MOD_COLLS[k]) off.add(c);
+  for (const k in MOD_COLLS) {
+    const v = mods ? mods[k] : undefined;
+    const isOff = MOD_OFF_DEFAULT.has(k) ? v !== 1 : (v === 0 || v === false);
+    if (isOff) for (const c of MOD_COLLS[k]) off.add(c);
+  }
   return off;
 }
 const EMP_SECRET=['salary','allow','ins','insurance','bonus','ded','net','basic','attPin','nid','nationalId','bank','bankAcc','iban','phone'];

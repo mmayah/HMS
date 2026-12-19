@@ -30,8 +30,8 @@ ok('المطور GAMA يفتح كل الصفحات (' + PAGES.length + ') بما
   PAGES.every(p => canPage('dev', p, { pages: ['devset'] })));
 ok('مدير المستشفى يفتح كل صفحات المستشفى ما عدا GAMA',
   PAGES.filter(p => p !== 'devset').every(p => canPage('admin', p, { pages: [] })) && !canPage('admin', 'devset', { pages: [] }));
-ok('canPage في الكود بيعدّي المدير/المطور قبل قفل الوحدات الاختيارية',
-  /if\(p==='devset'\)return u\.role==='dev';[\s\S]{0,200}?if\(u\.role==='admin'\|\|u\.role==='dev'\|\|u\.role==='manager'\)return true;[\s\S]{0,120}?if\(!modPageOn\(p\)\)return false;/.test(app));
+ok('canPage: الوحدة المقفولة مخفية عن الكل بما فيهم المدير/GAMA (0.36.230)',
+  app.indexOf("p!=='mods'&&p!=='settings'")>0 && app.indexOf("p!=='mods'&&p!=='settings'")<app.indexOf("u.role==='manager')return true"));
 for (const [k, r] of Object.entries(ROLES)) {
   ok('دور ' + r.label + ': صفحات وأفعال معروفة',
     r.pages.every(p => PAGES.includes(p)) && r.acts.every(a => ACTS.includes(a)),
