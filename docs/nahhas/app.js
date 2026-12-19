@@ -12409,7 +12409,7 @@ const monthOf=d=>String(d).slice(0,7);
 function VReports(){const s=store(),t=TODAY(),m=repMonth;
  const inM=d=>monthOf(d)===m;
  const invM=s.invoices.filter(v=>invLive(v)&&inM(v.date));
- /* 0.36.8: المبيعات بدون ضريبة القيمة المضافة (نفس أساس الحسابات) — فواتير حيّة بس */
+ /* 0.36.8: إيرادات الفواتير بدون ضريبة القيمة المضافة (نفس أساس الحسابات) — فواتير حيّة بس */
  const sales=invM.reduce((x,v)=>x+r2(invTotal(v)-(+v.vat||0)),0);
  const _cfM=cashIn(s,null,m),collM=_cfM.net;
  const _exM=expSplit(s,e=>inM(e.date)),expM=_exM.cash,expCreditM=_exM.credit;
@@ -12425,7 +12425,7 @@ function VReports(){const s=store(),t=TODAY(),m=repMonth;
  let h='<div class=mtop><h3>📊 التقارير</h3><div class=fbtns style="margin:0">'
   +'<button class="add sm" style="white-space:nowrap" onclick="go(\'datagaps\')">🔎 بيانات ناقصة</button>'
   +'<select onchange="repSet(this.value)">'+monthOpts(s,m)+'</select></div></div>';
- h+='<div class=cards><div class=card><small>مبيعات '+mname(m)+'</small><b>'+num(sales)+'</b><small class=hint>'+invM.length+' فاتورة حيّة (من غير الملغية)</small></div>'
+ h+='<div class=cards><div class=card><small>إيرادات فواتير '+mname(m)+'</small><b>'+num(sales)+'</b><small class=hint>'+invM.length+' فاتورة حيّة (من غير الملغية)</small></div>'
   +'<div class=card><small>تحصيل الدرج (نقدي) '+mname(m)+'</small><b>'+num(collM)+'</b><small class=hint>تحصيل البنك '+num(_cfM.bankNet)+' ج · إجمالي التحصيل '+num(_cfM.totalNet)+' ج</small></div>'
   +'<div class=card><small>مصاريف الدرج '+mname(m)+'</small><b class="'+(expM?'over':'')+'">'+num(expM)+'</b>'
    +'<small class=hint>مصاريف بنك '+num(_exM.bank)+' ج'+(expCreditM?' · مشتريات آجلة '+num(expCreditM)+' ج':'')+'</small></div>'
@@ -12675,15 +12675,15 @@ function VRepMonth(){const s=store(),m=repMonth;
  const c=s.cfg;
  return '<div class=crumb><a href="#" onclick="go(\'reports\');return false">← التقارير</a></div>'
  +'<div class=inv><div class=inv-top><img src="'+esc(logoOf(store()))+'" alt="" class=inv-logo><div class=inv-co><b>'+esc(c.name||'')+'</b><div>تقرير من '+fdate(rF)+' إلى '+fdate(rT)+'</div></div></div>'
- +'<p class=hint>الأساس: مبيعات فواتير حيّة (استحقاق) · تحصيل درج نقدي صافي بعد الردود وبنك لوحده · مصاريف درج معتمدة — نفس تعريف شاشة التقارير والدفتر. دفعات الفواتير الملغية بره التحصيل (مستحق رد).</p>'
- +'<table class=inv-tbl><tr><th>اليوم</th><th>فواتير</th><th>المبيعات</th><th>مرتجعات</th><th>تحصيل الدرج</th><th>تحصيل البنك</th><th>مصاريف الدرج</th><th>صافي الدرج</th></tr>'
+ +'<p class=hint>الأساس: إيرادات فواتير حيّة (استحقاق) · تحصيل درج نقدي صافي بعد الردود وبنك لوحده · مصاريف درج معتمدة — نفس تعريف شاشة التقارير والدفتر. دفعات الفواتير الملغية بره التحصيل (مستحق رد).</p>'
+ +'<table class=inv-tbl><tr><th>اليوم</th><th>فواتير</th><th>إيرادات الفواتير</th><th>مرتجعات</th><th>تحصيل الدرج</th><th>تحصيل البنك</th><th>مصاريف الدرج</th><th>صافي الدرج</th></tr>'
  +rows.map(([d,v])=>'<tr><td>'+fdate(d)+'</td><td>'+v.inv+'</td><td>'+num(v.sales)+'</td><td>'+num(v.ret||0)+'</td><td>'+num(v.coll)+'</td><td>'+num(v.bank)+'</td><td>'+num(v.exp)+'</td><td>'+num(v.coll-v.exp)+'</td></tr>').join('')
  +'<tr class=grandrow><td><b>الإجمالي</b></td><td><b>'+T.inv+'</b></td><td><b>'+num(T.sales)+'</b></td><td><b>'+num(T.ret||0)+'</b></td><td><b>'+num(T.coll)+'</b></td><td><b>'+num(T.bank)+'</b></td><td><b>'+num(T.exp)+'</b></td><td><b>'+num(T.coll-T.exp)+'</b></td></tr></table>'
- +'<p class=hint>صافي المبيعات بعد المرتجعات: <b>'+num(r2((T.sales||0)-(T.ret||0)))+'</b> ج</p>'
+ +'<p class=hint>صافي إيرادات الفواتير بعد المرتجعات: <b>'+num(r2((T.sales||0)-(T.ret||0)))+'</b> ج</p>'
  +((()=>{const _vc=vatCfg(s);if(!_vc.on)return '';const _v=r2(s.invoices.filter(v=>invLive(v)&&inR(v.date)).reduce((t,v)=>t+(+v.vat||0),0));return _v?'<p class=hint>ضريبة القيمة المضافة في المدى: <b>'+num(_v)+'</b> ج</p>':''})())
  +'<div class="panel noprint"><label class=fl>من<input type=date value="'+esc(rF)+'" onchange="repRange(this.value,null)"></label>'
  +'<label class=fl>إلى<input type=date value="'+esc(rT)+'" onchange="repRange(null,this.value)"></label></div>'
- +(Object.keys(byClinic).length?'<table class=inv-tbl><tr><th>العيادة</th><th>المبيعات</th></tr>'+Object.entries(byClinic).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+num(v)+'</td></tr>').join('')+'</table>':'')
+ +(Object.keys(byClinic).length?'<table class=inv-tbl><tr><th>العيادة</th><th>إيرادات الخدمات</th></tr>'+Object.entries(byClinic).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+num(v)+'</td></tr>').join('')+'</table>':'')
  +(Object.keys(svc).length?'<table class=inv-tbl><tr><th>الخدمة</th><th>العدد</th><th>الإجمالي</th></tr>'+Object.entries(svc).sort((a,b)=>b[1].amt-a[1].amt).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.qty+'</td><td>'+num(v.amt)+'</td></tr>').join('')+'</table>':'')
  +'<div class=inv-sign><span>المحاسب</span><span>المدير</span></div></div>'
  +'<div class="panel noprint"><button class="add sm" onclick="window.print()">'+ICO.printer+' طباعة</button> <button class="add sm grey" onclick="go(\'reports\')">رجوع</button></div>'}
@@ -15787,7 +15787,7 @@ function VWriteOff(){const s=store();
  const log=(s.moves||[]).filter(m=>String(m.note||'').indexOf('إتلاف')===0).slice().sort((a,b)=>String(b.at||'').localeCompare(String(a.at||''))).slice(0,30);
  let h='<div class=crumb><a href="#" onclick="go(\'stock\');return false">← المخزون</a></div>'
   +'<div class=wlcm>🗑 إتلاف أصناف (منتهية الصلاحية / تالفة)</div>'
-  +'<p class=hint>الإتلاف بينزل الكمية من المخزون وبيتحمل كمصروف تكلفة بسعر الشراء، ومش بيتحسب مبيعات ولا مرتجع.</p>';
+  +'<p class=hint>الإتلاف بينزل الكمية من المخزون وبيتحمل كمصروف تكلفة بسعر الشراء، ومش بيتحسب إيراد ولا مرتجع.</p>';
  if(!items.length)return h+'<p class=hint>لا توجد أصناف برصيد في المخزن.</p>';
  h+='<form class=fcard onsubmit="writeOffSave(event)"><h3>إتلاف جديد</h3>'
   +'<label>الصنف<select name=item required><option value="">— اختر الصنف —</option>'+items.map(i=>'<option value="'+i.id+'">'+esc(i.name)+' — رصيد '+num(stockQty(s,i.id))+(i.unit?' '+esc(i.unit):'')+'</option>').join('')+'</select></label>'
