@@ -39,8 +39,12 @@ set "NODE=%APP%node.exe"
 
 :mklog
 if not exist "%APP%logs" mkdir "%APP%logs" 2>nul
-set "LOG=%APP%logs\server-%DATE:~-4%%DATE:~3,2%%DATE:~0,2%.log"
-set "LOG=%LOG: =_%"
+rem اسم ملف اللوج بتاريخ آمن من PowerShell (مش %DATE% اللي شكله بيختلف حسب لغة الويندوز)
+rem وممنوع لمس مسار المجلد نفسه — المسافات في اسم المجلد طبيعية والمسار مقتبس
+set "LOG=%APP%logs\server.log"
+set "LOGDATE="
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "Get-Date -Format yyyyMMdd" 2^>nul`) do set "LOGDATE=%%D"
+if defined LOGDATE set "LOG=%APP%logs\server-%LOGDATE%.log"
 
 echo.
 echo   El Nahas server starting...
@@ -48,11 +52,33 @@ echo   Folder : %APP%
 echo   Log    : %LOG%
 echo.
 
-"%NODE%" "%ENTRY%" %* > "%LOG%" 2>&1
+rem اختبار كتابة اللوج الأول: لو التوجيه فشل نشغّل السيرفر ظاهر بدل ما نموت بصمت
+>>"%LOG%" echo === start === 2>nul
+if errorlevel 1 goto runvisible
+"%NODE%" "%ENTRY%" %* >> "%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
+goto afterrun
+
+:runvisible
+echo.
+echo   [!] Cannot write the log file: %LOG%
+echo   [!] مش قادر أكتب ملف اللوج — السيرفر هيشتغل ظاهر في النافذة دي.
+echo.
+"%NODE%" "%ENTRY%" %*
+set "RC=%ERRORLEVEL%"
+echo.
+echo ================================================================
+echo  El Nahas server stopped.  Exit code: %RC%
+echo  Folder : %APP%
+echo ================================================================
+echo.
+pause
+exit /b %RC%
+
+:afterrun
 
 rem آخر ٢٠ سطر من مخرجات السيرفر — عشان السبب يبان في نفس النافذة
-if exist "%LOG%" powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath '%LOG%' -Tail 20"
+if exist "%LOG%" set "NH_LOG=%LOG%" & powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath $env:NH_LOG -Tail 20"
 
 echo.
 echo ================================================================
@@ -110,7 +136,7 @@ echo  El Nahas server stopped.  Exit code: %RC%
 if exist "%APP%data\log.txt" (
   echo.
   echo  ---- آخر ٢٠ سطر من سجل السيرفر ----
-  powershell -NoProfile -Command "Get-Content -Path '%APP%data\log.txt' -Tail 20 -ErrorAction SilentlyContinue"
+  set "NH_LOG=%APP%data\log.txt" & powershell -NoProfile -Command "Get-Content -LiteralPath $env:NH_LOG -Tail 20 -ErrorAction SilentlyContinue"
 )
 echo.
 pause

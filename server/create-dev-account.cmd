@@ -20,7 +20,7 @@ echo.
 rem ---------- 1) نلاقي المحرك اللي هيشغل السيرفر ----------
 set "RUN="
 if exist "%~dp0El-Nahas-Server.exe" set "RUN="%~dp0El-Nahas-Server.exe""
-if not defined RUN if exist "%~dp0node.exe" set "RUN="%~dp0node.exe" server.js"
+if not defined RUN if exist "%~dp0node.exe" set "RUN="%~dp0node.exe" "%~dp0server.js""
 if not defined RUN (
   where node >nul 2>nul
   if not errorlevel 1 set "RUN=node server.js"

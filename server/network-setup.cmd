@@ -3,7 +3,7 @@ chcp 65001 >nul
 title El Nahas Hospital - Network setup
 cd /d "%~dp0"
 setlocal EnableExtensions
-set "PORT=8080"
+set "PORT=8080-8099"
 
 echo ================================================================
 echo  El Nahas Hospital - network / firewall setup

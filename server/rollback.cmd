@@ -12,10 +12,12 @@ echo   Unpacking the engine first (about half a minute)...
 
 :run
 if not exist "%~dp0node.exe" goto nonode
-"%~dp0node.exe" rollback-now.js
+"%~dp0node.exe" "%~dp0rollback-now.js"
+echo.
+set "RC=%ERRORLEVEL%"
 echo.
 pause
-exit /b 0
+exit /b %RC%
 
 :nonode
 echo.

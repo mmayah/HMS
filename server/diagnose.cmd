@@ -5,6 +5,7 @@ cd /d "%~dp0"
 setlocal EnableExtensions
 set "APP=%~dp0"
 set "OUT=%APP%logs\diagnose.txt"
+set "NH_APP=%APP%"
 if not exist "%APP%logs" mkdir "%APP%logs" 2>nul
 
 call :run > "%OUT%" 2>&1
@@ -58,7 +59,7 @@ echo.
 echo --- 7) Last 20 lines of the newest log ---
 for /f "delims=" %%L in ('dir /b /o-d "%APP%logs\server-*.log" 2^>nul') do (
   echo   log: %%L
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath '%APP%logs\%%L' -Tail 20"
+  set "NH_LOG=%APP%logs\%%L" & powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath $env:NH_LOG -Tail 20"
   goto :logdone
 )
 echo   no server log found
@@ -68,7 +69,7 @@ echo --- 8) Windows Defender recent detections (if readable) ---
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try{ $t=Get-MpThreatDetection -ErrorAction Stop | Sort-Object InitialDetectionTime -Descending | Select-Object -First 5; if($t){$t | ForEach-Object { $_.InitialDetectionTime.ToString() + '  ' + $_.Resources } } else { 'no recent detections' } } catch { 'cannot read Defender log: ' + $_.Exception.Message }"
 echo.
 echo --- 9) Defender exclusions for this folder ---
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try{ $p=Get-MpPreference -ErrorAction Stop; $hit=@($p.ExclusionPath | Where-Object { $_ -and ($_ -like '*El-Nahas*' -or $_ -like '%APP%*') }); if($hit){'excluded: ' + ($hit -join ', ')} else {'NOT excluded - add this folder to Defender exclusions'} } catch { 'cannot read Defender preferences' }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try{ $p=Get-MpPreference -ErrorAction Stop; $hit=@($p.ExclusionPath | Where-Object { $_ -and ($_ -like '*El-Nahas*' -or $_ -like ($env:NH_APP + '*')) }); if($hit){'excluded: ' + ($hit -join ', ')} else {'NOT excluded - add this folder to Defender exclusions'} } catch { 'cannot read Defender preferences' }"
 echo.
 echo --- done ---
 exit /b 0

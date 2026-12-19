@@ -44,7 +44,7 @@ echo --- 5) Last 20 log lines ---
 if exist "%APP%logs" (
   for /f "delims=" %%L in ('dir /b /o-d "%APP%logs\server-*.log" 2^>nul') do (
     echo   log: %%L
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath '%APP%logs\%%L' -Tail 20" 2>nul
+    set "NH_LOG=%APP%logs\%%L" & powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath $env:NH_LOG -Tail 20" 2>nul
     goto :lg
   )
 )
