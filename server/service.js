@@ -18,9 +18,30 @@ function makeService(ctx) {
     return execFileSync('schtasks', args, { encoding: 'utf8', windowsHide: true, timeout: 60000 });
   }
 
-  /* 0.36.188f: الحالة الحقيقية — مش مجرد وجود المهمة.
-     بنقرا XML المهمة ونتأكد إن الأمر اللي هيتنفذ موجود فعلًا على القرص،
-     وإن فيه Trigger (بداية تشغيل/دخول). مهمة قديمة بتشير لمسار مش موجود = «مش مفعّل». */
+  /* الحالة الحقيقية — مش مجرد وجود المهمة. بنقرا XML المهمة ونتأكد إن الأمر
+     موجود فعلًا على القرص وإن فيه BootTrigger تحديدًا: مهمة LogonTrigger بس
+     (النسخ القديمة) ما بتقومش بعد ريستارت من غير تسجيل دخول = «محتاجة إعادة تفعيل». */
+  function assessTaskXml(xml, exists) {
+    exists = exists || fs.existsSync;
+    const cmd = (/<Command>([\s\S]*?)<\/Command>/i.exec(xml) || [])[1] || '';
+    const args = (/<Arguments>([\s\S]*?)<\/Arguments>/i.exec(xml) || [])[1] || '';
+    const unesc = x => String(x).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
+    const command = unesc(cmd);
+    const arguments_ = unesc(args);
+    const bootTrigger = /<BootTrigger[\s>]/i.test(xml);
+    const logonTrigger = /<LogonTrigger[\s>]/i.test(xml);
+    const argPath = (arguments_.match(/"([^"]+)"/) || [])[1] || '';
+    let exeOk;
+    if (/wscript|cscript/i.test(command)) exeOk = !!argPath && exists(argPath);
+    else exeOk = !!command && (command === 'node.exe' || /^[a-zA-Z]+\.exe$/i.test(command) || exists(command));
+    const installed = exeOk && bootTrigger;
+    const reason = installed ? '' : (!command ? 'المهمة فاضية'
+      : (!exeOk ? ('المهمة بتشير لملف مش موجود: ' + command)
+      : (logonTrigger ? 'المهمة القديمة بتشتغل عند تسجيل الدخول بس، مش مع إقلاع الجهاز — فعّل التشغيل التلقائي من جديد (هيطلب صلاحية مسؤول) عشان السيرفر يقوم بعد الريستارت من غير ما حد يدخل'
+      : 'المهمة مفيهاش تشغيل مع إقلاع الجهاز — فعّل التشغيل التلقائي من جديد')));
+    return { installed, bootTrigger, logonTrigger, command, args: arguments_, reason };
+  }
+
   function status() {
     if (!isWin) return { supported: false, installed: false, note: 'التشغيل التلقائي متاح على ويندوز بس.' };
     let xml = '';
@@ -29,34 +50,21 @@ function makeService(ctx) {
     catch (e) {
       const msg = String((e && (e.stderr || e.message)) || '');
       if (/Access is denied|access denied|5\b/i.test(msg) && !/cannot find|not exist|غير موجود/i.test(msg)) {
-        /* 0.36.188p: المهمة ممكن تكون موجودة — بس إحنا مش مسؤولين فمش قادرين نقراها.
-           ده مش «فشل»، ده «مش قادر أتحقق». */
         return { supported: true, installed: null, unknown: true,
           reason: 'مش قادر أقرا حالة المهمة من غير صلاحيات مسؤول' };
       }
-      return { supported: true, installed: false, reason: 'المهمة مش موجودة' };
+      return { supported: true, installed: false, reason: 'المهمة مش موجودة — فعّل التشغيل التلقائي من الإعدادات (هيطلب صلاحية مسؤول)' };
     }
-    const cmd = (/<Command>([\s\S]*?)<\/Command>/i.exec(xml) || [])[1] || '';
-    const args = (/<Arguments>([\s\S]*?)<\/Arguments>/i.exec(xml) || [])[1] || '';
-    const unesc = t => String(t).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
-    const command = unesc(cmd);
-    const arguments_ = unesc(args);
-    const hasTrigger = /<BootTrigger|<LogonTrigger/i.test(xml);
     let st = '', nx = '';
     try {
       const out = sch(['/Query', '/TN', TASK, '/FO', 'LIST', '/V']);
       st = ((/Status:\s*(.+)/i.exec(out) || [])[1] || '').trim();
       nx = ((/Next Run Time:\s*(.+)/i.exec(out) || [])[1] || '').trim();
     } catch (_) { }
-    /* 0.36.188p: الأمر ممكن يكون wscript.exe (المهمة المخفية) — ساعتها بنتأكد من ملف الـVBS اللي بيشغّله */
-    const argPath = (arguments_.match(/"([^"]+)"/) || [])[1] || '';
-    let exeOk;
-    if (/wscript|cscript/i.test(command)) exeOk = !!argPath && fs.existsSync(argPath);
-    else exeOk = !!command && (command === 'node.exe' || /^[a-zA-Z]+\.exe$/i.test(command) || fs.existsSync(command));
-    const installed = exeOk && hasTrigger;
+    const a = assessTaskXml(xml);
     return {
-      supported: true, installed, state: st, next: nx, command, args: arguments_,
-      reason: installed ? '' : (!command ? 'المهمة فاضية' : (!exeOk ? ('المهمة بتشير لملف مش موجود: ' + command) : 'المهمة مفيهاش تشغيل مع بداية الجهاز'))
+      supported: true, installed: a.installed, bootTrigger: a.bootTrigger, logonTrigger: a.logonTrigger,
+      state: st, next: nx, command: a.command, args: a.args, reason: a.reason
     };
   }
 
@@ -129,7 +137,7 @@ function makeService(ctx) {
     return status();
   }
 
-  return { status, install, remove, isWin, TASK };
+  return { status, install, remove, isWin, TASK, assessTaskXml };
 }
 
 module.exports = { makeService };

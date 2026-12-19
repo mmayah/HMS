@@ -1,7 +1,9 @@
 'use strict';
 /* wintask.js — تعريف مهمة ويندوز واحدة للتشغيل التلقائي (0.36.188p)
    المهمة بتشغّل wscript على run-hidden.vbs — يعني السيرفر بيقوم **من غير أي نافذة**.
-   وعند إقلاع الجهاز بحساب SYSTEM من غير تسجيل دخول (مفتاح النسخ محمي بـDPAPI على مستوى الجهاز). */
+   وعند إقلاع الجهاز بحساب SYSTEM من غير تسجيل دخول (مفتاح النسخ محمي بـDPAPI على مستوى الجهاز).
+   BootTrigger بس — من غير LogonTrigger: الـVBS بيطلق node منفصل وبيخرج فورًا، فـIgnoreNew
+   ما بيمنعش نسخة تانية عند الدخول (ممكن تقوم على بورت تاني). الإقلاع هو المطلوب. */
 const fs = require('fs');
 const path = require('path');
 
@@ -23,7 +25,7 @@ function buildXml(o) {
   return '<?xml version="1.0" encoding="UTF-16"?>\n'
     + '<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
     + '  <RegistrationInfo><Author>El-Nahas</Author><Description>El Nahas Hospital Server (hidden)</Description></RegistrationInfo>\n'
-    + '  <Triggers><LogonTrigger><Enabled>true</Enabled><Delay>PT15S</Delay></LogonTrigger></Triggers>\n'
+    + '  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT30S</Delay></BootTrigger></Triggers>\n'
     + '  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId>'
     + '<LogonType>ServiceAccount</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\n'
     + '  <Settings>\n'

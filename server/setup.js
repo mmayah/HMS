@@ -496,7 +496,7 @@ async function runInstall() {
     try {
       execFileSync('schtasks', ['/Delete', '/TN', 'ElNahasServer', '/F'], { windowsHide: true, timeout: 20000 });
     } catch (_) { }
-    /* 0.36.188p: مهمة مخفية (wscript + run-hidden.vbs) بحساب المستخدم + إعادة تشغيل تلقائي عند الفشل.
+    /* 0.36.188p: مهمة مخفية (wscript + run-hidden.vbs) بحساب SYSTEM وBootTrigger + إعادة تشغيل تلقائي عند الفشل.
        بنكتب run-hidden.vbs جنب السيرفر، والمهمة بتشغّله — يعني مفيش أي نافذة كونسول. */
     const winTask = require('./wintask.js');
     const vbsHidden = path.join(TARGET, 'run-hidden.vbs');
@@ -513,32 +513,19 @@ async function runInstall() {
     try {
       const q = execFileSync('schtasks', ['/Query', '/TN', winTask.TASK, '/XML'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
       const hasVbs = /run-hidden\.vbs/i.test(q);
-      const hasTrigger = /<LogonTrigger|<BootTrigger/i.test(q);
+      const hasTrigger = /<BootTrigger[\s>]/i.test(q); /* Boot بس: Logon ما بيقومش من غير دخول */
       const hasRestart = /RestartOnFailure/i.test(q);
       if (hasVbs && hasTrigger) { taskOk = true; if (!hasRestart) log('ملاحظة: إعادة التشغيل التلقائي مش متسجلة في المهمة'); }
-      else taskWhy = hasVbs ? 'المهمة مفيهاش تشغيل مع الدخول' : 'المهمة مش بتشغّل run-hidden.vbs';
+      else taskWhy = hasVbs ? 'المهمة مفيهاش تشغيل مع إقلاع الجهاز (BootTrigger)' : 'المهمة مش بتشغّل run-hidden.vbs';
     } catch (e) {
       if (!taskWhy) taskWhy = 'المهمة مش موجودة بعد الإنشاء (صلاحيات)';
     }
-    if (taskOk) log('task ok: ' + winTask.TASK + ' — مخفي + بحساب المستخدم + يرجع لوحده لو وقع');
+    if (taskOk) log('task ok: ' + winTask.TASK + ' — مخفي + SYSTEM + يقوم مع إقلاع الجهاز من غير دخول + يرجع لوحده لو وقع');
     else log('task FAILED: ' + (taskWhy || 'مش معروف'));
 
-    /* خطة بديلة: اختصار مخفي في مجلد Startup (بيشغّل run-hidden.vbs كمان) */
-    let startupLnk = '';
-    if (!taskOk) {
-      try {
-        const su = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
-        fs.mkdirSync(su, { recursive: true });
-        startupLnk = path.join(su, 'ElNahas Server.lnk');
-        const wscriptExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
-        const vbs2 = shortcutVbs([{ lnk: startupLnk, target: wscriptExe, workDir: TARGET, args: '"' + vbsHidden + '"', icon: path.join(TARGET, 'icon.ico') }]);
-        const f2 = path.join(DATA, 'mk-startup.vbs');
-        fs.writeFileSync(f2, '\ufeff' + vbs2, 'utf16le');
-        execFileSync('cscript', ['//nologo', f2], { windowsHide: true, timeout: 60000 });
-      } catch (e) { startupLnk = ''; }
-      if (startupLnk && fs.existsSync(startupLnk)) log('startup ok: ' + startupLnk + ' (بديل المهمة — مخفي برضه)');
-      else log('startup FAILED: الاختصار البديل ما اتعملش — التشغيل التلقائي مش متظبط');
-    }
+    /* مفيش بديل Startup: الاختصار بيشتغل عند تسجيل الدخول بس، فمش تشغيل تلقائي حقيقي
+       بعد ريستارت/رجوع كهربا من غير دخول. لو المهمة فشلت نقولها صريحة. */
+    if (!taskOk) log('التشغيل التلقائي مش مفعّل — فعّله من إعدادات البرنامج بصلاحية مسؤول، والسيرفر هيقوم مع إقلاع الجهاز من غير تسجيل دخول.');
 
     if (doExcl) {
       ps(`Add-MpPreference -ExclusionPath '${TARGET}'`);
