@@ -127,9 +127,16 @@ if not exist "%APP%data\autostart-asked.txt" (
   echo   Windows will ask for administrator approval once.
   set "ANS="
   set /p ANS=  Enable autostart now? [Y/N]:
+  if /i "%ANS%"=="Y" goto autostartnow
+  if /i "%ANS%"=="YES" goto autostartnow
   echo asked> "%APP%data\autostart-asked.txt"
-  if /i "%ANS%"=="Y" "%NODE%" "%APP%install-autostart.js"
-  if /i "%ANS%"=="YES" "%NODE%" "%APP%install-autostart.js"
+  goto autostartdone
+  :autostartnow
+  "%NODE%" "%APP%install-autostart.js"
+  rem Only remember the question when enabling actually succeeded; a denied
+  rem UAC prompt must not silently burn the one-time offer forever.
+  if not errorlevel 1 echo asked> "%APP%data\autostart-asked.txt"
+  :autostartdone
 )
 
 rem ---------- Launch hidden in background, then close this window ----------
@@ -141,6 +148,7 @@ echo   El Nahas server starting in the background...
 echo   Folder : %APP%
 echo   Engine : %NODE% (v%NODEVER%)
 echo   Log    : %LOG%
+del "%APP%server-url.txt" >nul 2>nul
 >>"%LOG%" echo === start === 2>nul
 if errorlevel 1 goto runvisible
 start "" /min wscript.exe "%APP%run-hidden.vbs" "%NODE%" "%ENTRY%" "%LOG%" %*

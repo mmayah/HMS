@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1';
-const APP_VER='0.36.221';
+const APP_VER='0.36.222';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -1005,7 +1005,7 @@ function patGuard(s,pid){
  return '<div class=crumb><a href="#" onclick="go(\'patients\');return false">← المرضى</a></div>'
   +'<div class=panel><p class=hint>هذا الملف غير متاح لحسابك — المريض مش من مرضاك. لو ده غلط، كلم المدير يربط حسابك بسجل الطبيب.</p></div>'}
 function canPage(p){const u=curUser();if(!u)return false;
- /* 0.36.221: المطور (GAMA) يفتح كل حاجة، ومدير المستشفى يفتح كل صفحات المستشفى —
+ /* 0.36.222: المطور (GAMA) يفتح كل حاجة، ومدير المستشفى يفتح كل صفحات المستشفى —
     قفل وحدة اختيارية بيخفيها عن الموظفين بس، مش عن المدير/المطور اللي بيفتحوها ويقفلوها.
     الاستثناء الوحيد: صفحة GAMA للمطور بس. */
  if(p==='devset')return u.role==='dev';
@@ -18341,7 +18341,7 @@ function VDevSet(){
  return h}
 function VSettings(){
   const counts={};SET_CATS.forEach(c=>counts[c.k]=setCount(c.k));
-  const cards=SET_CATS.filter(c=>counts[c.k]&&(isDevU()||(c.k!=='backup'&&c.k!=='dev'))).map(c=>
+  const cards=SET_CATS.filter(c=>counts[c.k]&&(isAdmin()||(c.k!=='backup'&&c.k!=='dev'))) /* 0.36.222: مدير المستشفى يشوف النسخ والسيرفر زي المطور */.map(c=>
     '<button class=setcard data-k="'+c.k+'" data-txt="'+esc((c.t+' '+c.d+' '+(setChunks()[c.k]||[]).map(setTitleOf).join(' ')).toLowerCase())+'" onclick="go(\'settings-'+c.k+'\')">'
     +'<span class=setico>'+c.i+'</span>'
     +'<span class=settxt><b>'+esc(c.t)+'</b><em>'+esc(c.d)+'</em></span>'
@@ -18381,8 +18381,12 @@ function VSettingsSection(key){
    let _all='';try{_all=VSettingsAll()}catch(e){_all='';}
    if(!isDevU()){_all=String(_all).split(/(?=<h3>)/).filter(ch=>{const t=setTitleOf(ch);return !(ch.trim()&&isSensitiveTitle(t))}).join('')}
    return bar+'<div class=setall>'+_all+'</div>'}
-  const parts=(setChunks()[key]||[]);
-  return bar+(parts.length?parts.join(''):'<div class=panel><p class=hint>لا توجد إعدادات في القسم ده.</p></div>');
+  let parts=(setChunks()[key]||[]);
+  /* 0.36.222: جدول النسخ للمدير والمطور؛ أقسام المطور السرية (إيميل/سحابة/تشفير) للمطور بس */
+  if(!isDevU())parts=parts.filter(ch=>{const t=setTitleOf(ch);return !(ch.trim()&&isSensitiveTitle(t))});
+  let extra='';
+  if(key==='backup'&&isAdmin()){extra=bkSchedPanel();setTimeout(()=>{try{loadBkSched()}catch(e){}},40)}
+  return bar+extra+(parts.length?parts.join(''):'<div class=panel><p class=hint>لا توجد إعدادات في القسم ده.</p></div>');
 }
 
 /* ============================================================

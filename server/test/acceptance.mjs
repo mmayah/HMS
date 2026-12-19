@@ -64,7 +64,7 @@ const stop = child => new Promise(res => { child.once('exit', res); child.kill('
 let srv = startServer({ NH_TEST_FORCE_REMOTE: '1' });
 try {
   const hello = await waitHello(srv.child);
-  ok('hello + setup state', hello.setup === true && hello.ver === '0.36.221', JSON.stringify(hello));
+  ok('hello + setup state', hello.setup === true && hello.ver === '0.36.222', JSON.stringify(hello));
   /* أول مدير من الشبكة مرفوض، وبرمز الإعداد أو من نفس الجهاز بس */
   let r = await req('POST', '/api/users', { body: { users: [mkUser('admin', 'admin', [], [])] } });
   ok('first-admin from LAN rejected', r.status === 403, r.status + ' ' + JSON.stringify(r.j));
