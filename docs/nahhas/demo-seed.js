@@ -17,11 +17,60 @@
   var storedVer = '', wasDemo = false;
   try { storedVer = localStorage.getItem('hms.demo.ver') || ''; wasDemo = localStorage.getItem('hms.demo') === '1'; } catch (e) {}
   var staleDemo = hasData && wasDemo && !!DV && storedVer !== DV;
+  /* 0.201: وقت العرض الثابت — من تاريخ المواعيد في البيانات نفسها، والساعة 1:30 م */
+  var refDate = (function () {
+    var c = {}, best = '';
+    ((D.state && D.state.appts) || []).forEach(function (a) {
+      var d = String(a.date || '').slice(0, 10);
+      if (!d) return;
+      c[d] = (c[d] || 0) + 1;
+      if (!best || c[d] > c[best]) best = d;
+    });
+    return best;
+  })();
+  if (refDate) { try { window.__NH_DEMO_NOW = refDate + 'T13:30:00'; } catch (e) {} }
+  /* 0.201: ٣ مرضى من تسجيل النهاردة عشان عدّاد «مرضى جدد» يقرا رقم حقيقي */
+  function _freshPats(st) {
+    try {
+      var ps = (st.patients || []).filter(function (p) { return p && !p.deleted; });
+      for (var i = 0; i < 3 && i < ps.length; i++) { ps[i].created = refDate; }
+    } catch (e) {}
+    return st;
+  }
+  /* HMS: تنظيف بيانات الديمو عند التحميل — من غير تعديل ملف البيانات الضخم يدويًا */
+  function _hmsClean(st) {
+    try {
+      (st.govs || []).forEach(function (g) {
+        if (Array.isArray(g.centers)) g.centers = Array.from(new Set(g.centers));
+      });
+      var sexOf = {};
+      (st.patients || []).forEach(function (pt) { sexOf[+pt.id] = pt.sex; });
+      (st.charges || []).forEach(function (c) {
+        if (sexOf[+c.patient] === 'ذكر' && /حمل|BHCG/i.test(String(c.name || ''))) c.name = 'دلالات أورام BHCG';
+      });
+      (function walk(o) {
+        if (!o || typeof o !== 'object') return;
+        Object.keys(o).forEach(function (k) {
+          var v = o[k];
+          if (typeof v === 'string') {
+            if (v.indexOf('استخراج') >= 0) o[k] = v.replace(/استخراج زائدة دودية/g, 'استئصال الزائدة الدودية').replace(/استخراج الزائدة الدودية/g, 'استئصال الزائدة الدودية');
+          } else walk(v);
+        });
+      })(st);
+    } catch (e) {}
+    return st;
+  }
+  if (D.state) _hmsClean(D.state);
+  if (refDate && D.state) _freshPats(D.state);
   window.__nhDemoLoad = function () {
     try {
-      localStorage.setItem(K, JSON.stringify(D.state));
+      localStorage.setItem(K, JSON.stringify(refDate ? _freshPats(D.state) : D.state));
       localStorage.setItem(UK, JSON.stringify({ ver: 1, users: D.users }));
-      localStorage.setItem(SK, JSON.stringify({ u: D.session, t: Date.now() }));
+      /* 0.199: الدخول الافتراضي في الديمو دور محدود (استقبال) — المدير بيجي بلينك */
+      var _lim = (D.users || []).filter(function (x) { return x.role === 'reception' && !x.disabled })[0]
+        || (D.users || []).filter(function (x) { return x.role !== 'admin' && x.role !== 'dev' && !x.disabled })[0]
+        || { u: D.session };
+      localStorage.setItem(SK, JSON.stringify({ u: _lim.u, t: Date.now() }));
       localStorage.setItem('hms.demo', '1');
       localStorage.setItem('hms.demo.ver', DV || '0');
       try { localStorage.removeItem(OFF); } catch (e) {}
@@ -51,7 +100,7 @@
       'gap:8px;align-items:center;justify-content:center;padding:6px 10px;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:6px;text-align:center';
     var sp = document.createElement('span');
     var narrow = (window.innerWidth || 400) < 430;
-    sp.textContent = narrow ? 'نسخة تجريبية' : 'نسخة تجريبية — بيانات وهمية';
+    sp.textContent = narrow ? 'نسخة تجريبية' : 'نسخة تجريبية — بيانات وهمية · وقت العرض ١:٣٠ م';
     /* 0.36.199: «ابدأ فاضي» اتشال من الشريط — بقى في الإعدادات. والشريط فيه لينك دخول المدير */
     var bt = document.createElement('a');
     bt.href = '#';
@@ -85,7 +134,29 @@
       } catch (e) {}
       location.replace(location.pathname);
     };
-    b.appendChild(sp); b.appendChild(bl); b.appendChild(bt);
+    /* 0.201: اختيار دور تجريبي — كل دور بيشوف اللي يخصه */
+    var rl = document.createElement('select');
+    rl.setAttribute('aria-label', 'اختيار الدور التجريبي');
+    rl.style.cssText = 'font:inherit;background:#fff;color:#7A4B00;border:1px solid #E9C46A;border-radius:8px;padding:6px 8px;min-height:40px';
+    var ROLES = [['reception', 'استقبال'], ['admin', 'مدير'], ['doctor', 'طبيب'], ['nurse', 'تمريض'], ['cashier', 'محاسب']];
+    var usAll = []; try { usAll = (JSON.parse(localStorage.getItem(UK) || '{}').users) || []; } catch (e) {}
+    var curRole = ''; try { var _cs = JSON.parse(localStorage.getItem(SK) || '{}'); var _cu = usAll.filter(function (x) { return x.u === _cs.u })[0]; curRole = _cu ? _cu.role : ''; } catch (e) {}
+    ROLES.forEach(function (r) {
+      var has = usAll.some(function (x) { return x.role === r[0] && !x.disabled });
+      if (!has) return;
+      var o = document.createElement('option');
+      o.value = r[0]; o.textContent = 'دور: ' + r[1];
+      if (r[0] === curRole) o.selected = true;
+      rl.appendChild(o);
+    });
+    rl.onchange = function () {
+      var want = rl.value;
+      var u2 = usAll.filter(function (x) { return x.role === want && !x.disabled })[0];
+      if (!u2) return;
+      try { localStorage.setItem(SK, JSON.stringify({ u: u2.u, t: Date.now() })); } catch (e) {}
+      location.reload();
+    };
+    b.appendChild(sp); b.appendChild(bl); b.appendChild(rl); b.appendChild(bt);
     document.body.insertBefore(b, document.body.firstChild);
     /* الدرج لازم يبقى فوق شريط الديمو عشان عنوانه وزرار إغلاقه يبانوا */
     var st0 = document.createElement('style');

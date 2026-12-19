@@ -54,6 +54,14 @@ const main = () => {
   fs.rmSync(OUT, { recursive: true, force: true });
   copyTree(SRC, OUT);
   fs.copyFileSync(DATA, path.join(OUT, 'demo-data.js'));
+  /* نسخة البيانات بتتغير مع نسخة البرنامج — الزائر القديم بياخد البيانات الجديدة */
+  const _ver = (fs.readFileSync(path.join(SRC, 'version.json'), 'utf8').match(/"ver"\s*:\s*"([^"]+)"/) || [])[1] || '';
+  if (_ver) {
+    const df = path.join(OUT, 'demo-data.js');
+    let ds = fs.readFileSync(df, 'utf8');
+    ds = ds.replace(/window\.__NH_DEMO_VER\s*=\s*"[^"]*"/, 'window.__NH_DEMO_VER="' + _ver + '-demo"');
+    fs.writeFileSync(df, ds);
+  }
   /* مفاتيح التخزين بتتغير في كل ملفات JS (app.js و cloud.js) — مش app.js بس */
   let hits = 0;
   for (const f of fs.readdirSync(OUT)) {
