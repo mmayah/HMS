@@ -1690,3 +1690,38 @@ body.nh-demo-on{padding-top:var(--nh-demo-h,30px)!important}
  .card .row{gap:6px}
  .nh-demo-bar{font-size:11px;padding:4px 8px}
 }
+
+/* 0.200 — ملف المريض: الأساسي ظاهر والباقي في «المزيد»، والحساس بلون تحذيري */
+.abg-more{margin-top:8px;border:1px dashed #cbd5e1;border-radius:12px;padding:6px 10px;background:#f8fafc}
+.abg-more>summary{cursor:pointer;font-weight:800;color:#1d4ed8;padding:6px 2px;list-style:none}
+.abg-more>summary::-webkit-details-marker{display:none}
+.abg-more>summary:before{content:'▾ ';font-weight:900}
+.abg-more[open]>summary:before{content:'▴ '}
+button.add.x{background:#B91C1C;border-color:#B91C1C;color:#fff}
+button.add.x:hover{background:#991B1B}
+
+/* 0.200 — فورم المريض مقسّم أقسام واضحة */
+.fg-h{grid-column:1/-1;font-weight:900;color:#1d4ed8;font-size:13px;margin:10px 0 2px;
+ border-bottom:2px solid #dbeafe;padding-bottom:4px}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+@media(max-width:600px){.fgrid{grid-template-columns:1fr}}
+
+/* 0.200 — زرار إيقاف شريط النشاط */
+.tick-stop{position:absolute;left:6px;top:50%;transform:translateY(-50%);z-index:5;
+ width:26px;height:26px;border-radius:50%;border:1px solid #cbd5e1;background:#fff;color:#475569;
+ font:900 13px/1 Cairo,sans-serif;cursor:pointer;opacity:.85}
+.tick-stop:hover{opacity:1;background:#f1f5f9}
+#tick{position:relative}
+
+/* 0.200 — ترقيم نافذة المساعدة في RTL */
+[dir=rtl] ol,[dir=rtl] ol li{direction:rtl;text-align:right;list-style-position:inside;padding-inline-start:0}
+[dir=rtl] ol{padding-inline-start:1.4em}
+.pdr ol,.pdrawer ol{padding-inline-start:1.6em}
+
+/* 0.201 — شارة نطاق المؤشر + شارة عمر الحالة */
+.card .scope{display:inline-block;font-size:10px;font-weight:800;color:#475569;background:#e2e8f0;
+ border-radius:999px;padding:1px 7px;margin-inline-start:4px;vertical-align:middle}
+.ageb{display:inline-block;font-size:11px;font-weight:800;border-radius:999px;padding:1px 7px;white-space:nowrap}
+.ageb.ok{background:#dcfce7;color:#166534}
+.ageb.warn{background:#fef3c7;color:#92400e}
+.ageb.bad{background:#fee2e2;color:#991b1b}
