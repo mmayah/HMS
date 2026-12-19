@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Fast first load: bootstrap is core-only, heavy colls arrive via boot-chunk,
-   dev (gama) bootstrap carries no clinical/financial state. */
+   dev (gama) bootstrap is core + deferred heavy like admin (0.36.227: gama must see all data). */
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import crypto from 'node:crypto'; import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -41,8 +41,11 @@ try {
   ok('chunk rejects non-heavy coll', r.status === 400);
   await req('POST', '/api/dev/init', { body: { p: 'GamaPass123' } });
   r = await req('POST', '/api/login', { body: { u: 'gama', p: 'GamaPass123', dev: fp } });
-  r = await req('GET', '/api/bootstrap', { token: r.j.token, dev: fp });
-  ok('gama bootstrap: no deferred, no invoices/patients', r.j.deferred.length === 0 && !r.j.state.invoices && !r.j.state.patients);
+  const gtok = r.j.token;
+  r = await req('GET', '/api/bootstrap', { token: gtok, dev: fp });
+  ok('gama bootstrap: deferred lists invoices+patients (data not hidden)', r.j.deferred.some(d => d.coll === 'invoices' && d.count === 25) && r.j.deferred.some(d => d.coll === 'patients'), JSON.stringify(r.j.deferred));
+  r = await req('GET', '/api/boot-chunk?coll=patients&after=0', { token: gtok, dev: fp });
+  ok('gama chunk patients returns marker row', r.j.rows.length === 1 && r.j.rows[0].name === 'x');
   const net = fs.readFileSync(path.join(HERE, '..', 'client', 'net.js'), 'utf8');
   ok('client skips deferred in buildPayload', net.includes('if (DEFERRED.has(c)) return;'));
   ok('client yields between chunks', net.includes('await sleep(0)'));

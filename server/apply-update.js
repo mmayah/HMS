@@ -71,6 +71,14 @@ function listTree(root, out, pre) {
   return out;
 }
 
+function dbCounts(file) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const d = new DatabaseSync(file, { readOnly: true });
+    const r = { rows: d.prepare('SELECT COUNT(*) c FROM rec').get().c, users: d.prepare('SELECT COUNT(*) c FROM users').get().c };
+    d.close(); return r;
+  } catch (_) { return null; }
+}
 function bootCheck() {
   const port = 41000 + Math.floor(Math.random() * 15000);
   const r = spawnSync(process.execPath, ['server.js', '--port=' + port, '--no-open', '--selftest'],
@@ -108,6 +116,10 @@ function startServer() {
   log('old process gone (alive=' + alive(PID) + ')');
 
   const oldList = listTree(BACKUP);
+  /* 0.36.227: عدّ البيانات قبل الاستبدال — أي نقص بعد التحديث = رجوع تلقائي */
+  const dbFile = path.join(ROOT, 'data', 'nahhas.db');
+  const before = fs.existsSync(dbFile) ? dbCounts(dbFile) : null;
+  log('data before update: ' + JSON.stringify(before));
   try {
     /* 2) نسخ كل ملفات النسخة الجديدة */
     copyTree(STAGE, ROOT);
@@ -134,6 +146,10 @@ function startServer() {
     const boot = bootCheck();
     log('boot check: ok=' + boot.ok + ' status=' + boot.status + ' out=' + boot.out);
     if (!boot.ok) throw new Error('النسخة الجديدة مش بتقلع (' + (boot.out || ('exit ' + boot.status)) + ')');
+    const after = fs.existsSync(dbFile) ? dbCounts(dbFile) : null;
+    log('data after update: ' + JSON.stringify(after));
+    if (before && before.rows > 0 && (!after || after.rows < before.rows || after.users < before.users))
+      throw new Error('البيانات نقصت بعد التحديث (' + before.rows + ' -> ' + (after ? after.rows : 'مفيش قاعدة') + ') — رجوع للنسخة السابقة');
 
     writeResult({ ok: true, at: new Date().toISOString(), from: FROM, to: TO, rolledBack: false });
     try { fs.rmSync(STAGE, { recursive: true, force: true }); } catch (_) {}

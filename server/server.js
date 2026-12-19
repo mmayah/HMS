@@ -908,7 +908,10 @@ async function pathCheck(dir) {
   return t;
 }
 
-const updater = makeUpdater({ ROOT: ROOT, DATA: DATA, APP_VER: APP_VER, log: log, metaGet: metaGet, metaSet: metaSet });
+const updater = makeUpdater({ ROOT: ROOT, DATA: DATA, APP_VER: APP_VER, log: log, metaGet: metaGet, metaSet: metaSet,
+  dbFile: () => DBF,
+  dbCounts: () => { try { return { rows: st('SELECT COUNT(*) c FROM rec').get().c, users: st('SELECT COUNT(*) c FROM users').get().c }; } catch (_) { return null; } },
+  checkpoint: () => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (_) {} } });
 const isAdmin = u => !!u && (u.role === 'admin' || u.role === 'dev');   /* 0.36.100: المطور أعلى صلاحية */
 /* 0.36.93: حساب المطور (GAMA SOLUTIONS) — مش دور مستشفى، ومحدش يشوفه */
 const isDev = u => !!u && (u.role === 'dev');
@@ -2415,7 +2418,10 @@ async function handleApi(req, res, url) {
   if (p === '/api/bootstrap') {
     /* 0.36.195: نفس قايمة writable اللي /api/state بيبعتها — من غيرها أول حفظ على قاعدة فاضية
        كان بيتخطى كل المجموعات بصمت (SEEN فاضي) والبيانات تتوه من غير أي رسالة */
-    const _scope = isDev(a.u) ? 'dev' : 'core';
+    /* 0.36.227: GAMA كان بياخد bootstrap مصغّر (إعدادات بس) من غير deferred،
+       فالمرضى والفواتير عمرهم ما وصلوا له وظهر البرنامج فاضي رغم سلامة البيانات.
+       دلوقتي الكل core + الثقيل بيتحمل دفعات في الخلفية زي المدير بالظبط. */
+    const _scope = 'core';
     const _hit = filteredStateJson(a.u, _scope);
     const _writable = isAdmin(a.u) ? 'null'
       : JSON.stringify(Object.keys(COLL_PAGES).filter(c => canColl(a.u, c) && c !== 'audit'));
@@ -4282,6 +4288,13 @@ function bootDbCheck() {
     }
     const expF = path.join(DATA, 'update', 'expect.json');
     let exp = null; try { exp = JSON.parse(fs.readFileSync(expF, 'utf8')); } catch (_) { }
+    if (exp && +exp.rows > 0 && rows < +exp.rows) {
+      /* 0.36.227: فقد جزئي بعد تحديث = تحذير أحمر، مش صمت لمجرد إن فيه صفوف باقية */
+      DB_WARN = { kind: 'after-update-partial', rows: rows, users: us, db: DBF, expected: exp, others: findOtherDbs().slice(0, 5), at: nowISO() };
+      log('!! PARTIAL DATA LOSS AFTER UPDATE: rows=' + rows + ' expected=' + exp.rows + ' db=' + DBF);
+      try { fs.writeFileSync(path.join(DATA, 'empty-db-warning.json'), JSON.stringify(DB_WARN, null, 2), 'utf8'); } catch (_) { }
+      return;
+    }
     if (rows > 0 || us > 0) {
       DB_WARN = null;
       try { fs.rmSync(expF, { force: true }); } catch (_) { }

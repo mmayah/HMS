@@ -439,7 +439,23 @@ function makeUpdater(ctx) {
       /* 1) نسخة احتياطية من البيانات قبل أي حاجة */
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const dataBk = path.join(DATA, 'backups', 'pre-update-' + APP_VER + '-' + stamp);
+      /* 0.36.227: تحديث ممنوع لو البيانات مش متأكدة — checkpoint للـWAL قبل النسخ،
+         وعدّ الصفوف في النسخة الاحتياطية ومقارنتها بالحية، وأي نقص = إلغاء التحديث. */
+      const _live = (ctx.dbCounts && ctx.dbCounts()) || null;
+      if (ctx.checkpoint) ctx.checkpoint();
       copyDir(DATA, dataBk, ['backups', 'update']);
+      if (_live && _live.rows > 0) {
+        let _bk = null;
+        try {
+          const { DatabaseSync } = require('node:sqlite');
+          const _d = new DatabaseSync(path.join(dataBk, 'nahhas.db'), { readOnly: true });
+          _bk = { rows: _d.prepare('SELECT COUNT(*) c FROM rec').get().c, users: _d.prepare('SELECT COUNT(*) c FROM users').get().c };
+          _d.close();
+        } catch (e) { _bk = null; }
+        if (!_bk || _bk.rows < _live.rows || _bk.users < _live.users)
+          throw new Error('التحديث اتلغى: النسخة الاحتياطية قبل التحديث ناقصة (حية ' + _live.rows + ' سجل، احتياطية ' + (_bk ? _bk.rows : 'غير مقروءة') + ') — البيانات زي ما هي، جرّب تاني أو كلّم الدعم');
+        steps.push('backup-verified:' + _bk.rows);
+      }
       steps.push('backup:' + dataBk);
 
       /* 2) تجهيز الملف والتحقق */
