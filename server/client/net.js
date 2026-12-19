@@ -128,18 +128,27 @@
     db.close();return v}catch(e){return null}}
   function cacheKey(){try{var u=(JSON.parse(localStorage.getItem(SKEY)||'{}').u)||'';
     return location.origin+'|'+u}catch(e){return location.origin}}
+  var CACHE_SAVED={};
   async function cacheSave(){
-    if(!S||LOADING)return;
+    if(!S)return;
     try{
-      var meta={seq:SEQ,epoch:EPOCH,sig:SIG,ver:VER,users:USERS,writable:WRITABLE,at:Date.now(),colls:[],lazy:[...DEFERRED],seen:Object.keys(SEEN),counts:LAZY_COUNTS};
-      for(var i=0;i<colls().length;i++){var c=colls()[i];
-        if(Array.isArray(S[c])&&S[c].length){meta.colls.push(c);
-          await cachePut(cacheKey()+'|'+c,JSON.stringify(S[c]));await sleep(0)}}
-      var rest={};Object.keys(S).forEach(function(k){if(colls().indexOf(k)<0)rest[k]=S[k]});
-      meta.rest=JSON.stringify(rest);
+      var plan=colls().filter(function(c){return Array.isArray(S[c])&&S[c].length});
+      var rest={};Object.keys(S).forEach(function(k){if(colls().indexOf(k)<0&&k.charAt(0)!=='_')rest[k]=S[k]});
+      var meta={seq:SEQ,epoch:EPOCH,sig:SIG,ver:VER,users:USERS,writable:WRITABLE,at:Date.now(),
+        colls:plan,lazy:[...DEFERRED],seen:Object.keys(SEEN),counts:LAZY_COUNTS,rest:JSON.stringify(rest)};
+      /* الميتا أولًا: الخروج في النص ما يضيّعش الكاش كله — مجموعة ناقصة ترجع كسولة */
       await cachePut(cacheKey()+'|meta',meta);
+      for(var i=0;i<plan.length;i++){var c=plan[i];
+        var stamp=S[c].length+'|'+SEQ;
+        if(CACHE_SAVED[c]===stamp)continue;
+        await cachePut(cacheKey()+'|'+c,JSON.stringify(S[c]));
+        CACHE_SAVED[c]=stamp;await sleep(0)}
     }catch(e){}
   }
+  try{
+    document.addEventListener('visibilitychange',function(){if(document.hidden)cacheSave()});
+    window.addEventListener('beforeunload',function(){cacheSave()});
+  }catch(e){}
   function okBar() { lastOkAt = Date.now(); if (LOADING) { setBar('work', 'بيحمّل باقي البيانات في الخلفية… ' + LOADPCT + '%'); prog(LOADPCT, LOADCOLL ? 'بيحمّل '+(COLL_AR[LOADCOLL]||LOADCOLL) : 'بيحمّل باقي البيانات'); return; } setBar('ok', 'متصل بالسيرفر · محفوظ ' + hhmm()); }
 
   /* ---------- قواعد البيانات في الذاكرة ---------- */
@@ -842,13 +851,17 @@
     var gen = GEN, myReq = ++pullReqN;
     var useDelta = !forceFull && !!S && SEQ != null && EPOCH != null && SIG != null;
     var url = useDelta
-      ? '/api/state?since=' + encodeURIComponent(SEQ) + '&epoch=' + encodeURIComponent(EPOCH) + '&sig=' + encodeURIComponent(SIG)
+      ? '/api/state?since=' + encodeURIComponent(SEQ) + '&epoch=' + encodeURIComponent(EPOCH) + '&sig=' + encodeURIComponent(SIG) + '&lazy=1'
       : '/api/state';
     try {
       /* السحب الكامل على بيانات كبيرة بياخد وقت — مهلته أطول بكتير من طلب عادي */
       var r = await req(url, { timeout: useDelta ? 30000 : 180000 });
       if (gen !== GEN || myReq !== pullReqN) return true;   /* رد قديم/جلسة اتبدلت — يترمي */
       var changed = false;
+      if (r && r.needBootstrap) {
+        /* المؤشر/التوقيع اتغير: bootstrap خفيف + كسول، مش حالة كاملة تجمّد الصفحة */
+        await NH.loadState(); safeRender(); return true;
+      }
       if (r && r.delta === true) {
         var res = applyDelta(r);
         if (!res.ok) {
@@ -1268,7 +1281,10 @@
           if(_v&&_v.epoch===_meta.epoch&&+_v.seq>=+(_meta.seq||0)){
             prog(10,'بيانات محفوظة على الجهاز، جاري تحديث التغييرات');
             var _S=JSON.parse(_meta.rest||'{}');
+            var _HEAVY=['patients','appts','admissions','er','surgeries','invoices','pays','orders','rxs','moves','expenses','charges','claims','att','attPunch','eiDocs','audit'];
+            var _oldCache=!Array.isArray(_meta.lazy);
             for(var _i=0;_i<(_meta.colls||[]).length;_i++){var _c=_meta.colls[_i];
+              if(_oldCache&&_HEAVY.indexOf(_c)>=0){_S[_c]=[];continue}   /* كاش قديم كامل: الثقيل ما يتفكش عند الدخول */
               var _rows=await cacheGet(cacheKey()+'|'+_c);
               _S[_c]=_rows?JSON.parse(_rows):[];
               prog(10+Math.floor(80*(_i+1)/Math.max(1,_meta.colls.length)),'بيفتح '+(COLL_AR[_c]||_c)+' من الجهاز');
@@ -1285,7 +1301,7 @@
               (S[_cc]||[]).forEach(function(r){var j=JSON.stringify(r);_m.set(+r.id,j);_sb.set(+r.id,j)});
               BASE.set(_cc,_m);SBASE.set(_cc,_sb);await sleep(0)}
             MB={cfg:JSON.stringify(S.cfg||null),govs:JSON.stringify(S.govs||null),ids:JSON.stringify(S._id||null)};
-            DEFERRED=new Set(_lazyArr||[]);LAZY_COUNTS=_meta.counts||{};LOADING=false;
+            DEFERRED=new Set(_lazyArr||_HEAVY);LAZY_COUNTS=_meta.counts||{};LOADING=false;
             prog(95,'بيحدّث التغييرات من السيرفر');
             NH.kpis().then(function(){safeRender()});
             pull(true).then(function(){prog(100,'جاهز ✅');cacheSave()}).catch(function(){prog(100,'جاهز ✅')});
@@ -1330,7 +1346,7 @@
       }
       prog(100, 'جاهز ✅ — التاريخ بيتحمّل عند فتح صفحته');
       NH.kpis().then(function () { safeRender(); });
-      setTimeout(function () { cacheSave(); }, 500);
+      cacheSave();
       if (!localStorage.getItem(DEVK)) {
         try { var d = await req('/api/device', { method: 'POST' }); localStorage.setItem(DEVK, String(d.slot)); } catch (e) {}
       }

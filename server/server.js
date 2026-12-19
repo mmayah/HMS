@@ -2128,7 +2128,9 @@ function sendDelta(req, res, a, url) {
   if (sinceRaw == null || sinceRaw === '') return sendState(req, res, a);
   const since = Math.floor(+sinceRaw);
   const epoch = chgEpoch(), sig = deltaSig(a.u), seq = chgSeq();
-  const fallback = () => sendState(req, res, a);
+  const fallback = () => url.searchParams.get('lazy') === '1'
+    ? send(res, 200, { ok: true, delta: false, needBootstrap: true, version: getVer(), seq: seq, epoch: epoch }, req)
+    : sendState(req, res, a);
   if (!Number.isFinite(since) || since < 0 || since > seq) return fallback();
   if (String(url.searchParams.get('epoch') || '') !== epoch) return fallback();
   if (String(url.searchParams.get('sig') || '') !== sig) return fallback();
