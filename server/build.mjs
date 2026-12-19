@@ -72,7 +72,7 @@ app = once(app,
   "const usersStore=()=>{let x=NH.users();\n if(!x||!Array.isArray(x.users))x={ver:1,users:[]};",
   'usersStore');
 
-app = once(app, "const saveUsers=x=>localStorage.setItem(UKEY,JSON.stringify(x));", "const saveUsers=x=>NH.saveUsers(x);", 'saveUsers');
+app = once(app, "const saveUsers=x=>{try{if(typeof previewRole==='function'&&previewRole()){previewBlockToast();return}}catch(e){}localStorage.setItem(UKEY,JSON.stringify(x))};", "const saveUsers=x=>{try{if(typeof previewRole==='function'&&previewRole()){previewBlockToast();return}}catch(e){}return NH.saveUsers(x)};", 'saveUsers');
 app = once(app, "const session=()=>{try{return JSON.parse(localStorage.getItem(SKEY))}catch(e){return null}};", "const session=()=>NH.session();", 'session');
 app = once(app, "const setSession=u=>{const n=Date.now();localStorage.setItem(SKEY,JSON.stringify({u,t:n,last:n}))};", "const setSession=u=>NH.setSession(u);", 'setSession');
 /* HMS: مفتاح جلسة واحد بين الواجهة والجسر (انتهاء الخمول بيشتغل على نفس المفتاح) */

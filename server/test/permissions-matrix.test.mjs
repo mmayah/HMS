@@ -77,5 +77,10 @@ const CORE_WORK = { reception: 'patients', doctor: 'orders', nurse: 'admissions'
 for (const [role, coll] of Object.entries(CORE_WORK))
   ok(ROLES[role].label + ' يكتب ' + coll + ' على السيرفر', canColl(role, coll));
 ok('المطور يكتب الصيانة والمعايرة على السيرفر', canColl('dev', 'maintenance') && canColl('dev', 'calibration'));
+/* معاينة الأدوار GAMA-only */
+ok('معاينة الأدوار: اختيار من صفحة GAMA لكل الأدوار', app.includes('معاينة الأدوار') && app.includes('previewStart'));
+ok('معاينة الأدوار: بانر ثابت + رجوع لGAMA', app.includes('معاينة بدور:') && app.includes('رجوع لGAMA') && app.includes('previewExit'));
+ok('معاينة الأدوار: الحفظ مقفول أثناء المعاينة', /previewRole\(\)\)\{previewBlockToast\(\);return false\}/.test(app));
+ok('معاينة الأدوار: الجلسة الحقيقية gama ما بتتغيرش', app.includes('function realUser()') && app.includes("ru.role==='dev'"));
 console.log('\npermissions-matrix: ' + pass + '/' + (pass + fail));
 process.exit(fail ? 1 : 0);
