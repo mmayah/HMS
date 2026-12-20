@@ -48,7 +48,7 @@ const USERS = [
   { u: 'pharmacist', role: 'pharmacist',
     pages: ['today', 'chat', 'patients', 'orders', 'stock', 'stkloc', 'pharmacy', 'invoices'],
     acts: ['chatUse', 'stockEdit', 'rxNew', 'rxDispense', 'pharmReturn', 'countDo', 'custodyEdit', 'refund', 'issueDept', 'reqNew'] },
-  { u: 'doctor', role: 'doctor',
+  { u: 'doctor', role: 'doctor', docId: 1,
     pages: ['today', 'chat', 'patients', 'queue', 'inpatient', 'board', 'nursing', 'er', 'or', 'orders', 'lab', 'rad', 'pharmacy', 'incubators'],
     acts: ['chatUse', 'patientEdit', 'admit', 'erIntake', 'orBook', 'orderAdd', 'labVerify', 'noteAdd', 'orManage', 'rxNew', 'medEdit', 'chargeAdd', 'incEdit', 'reqNew'] },
   { u: 'hr', role: 'hr',
@@ -84,7 +84,7 @@ const mkUser = spec => {
   const salt = crypto.randomBytes(16).toString('hex');
   return { u: spec.u, name: spec.u, role: spec.role,
     perm: { pages: spec.pages.slice(), acts: spec.acts.slice() },
-    disabled: false, salt, hash: pbk(PASS, salt) };
+    disabled: false, salt, hash: pbk(PASS, salt), ...(spec.docId ? { docId: spec.docId } : {}) };
 };
 const fp = u => 'fp-gate-' + u + '-' + 'a'.repeat(40);
 
@@ -267,8 +267,9 @@ async function main() {
       const lr = await req('GET', '/api/list?coll=' + coll + '&q=&page=1&size=5', auth);
       if (coll === 'patients') m.listPatientsMs = lr.ms;
       if (canColl(spec, coll)) {
-        check(u + ': /api/list ' + coll + ' page=1 total=' + expected[coll],
-          lr.status === 200 && lr.j && lr.j.ok === true && lr.j.total === expected[coll] &&
+        const expTotal = (u === 'doctor' && coll === 'patients') ? 20 : expected[coll]; /* 0.36.235: doctor scope server-side */
+        check(u + ': /api/list ' + coll + ' page=1 total=' + expTotal,
+          lr.status === 200 && lr.j && lr.j.ok === true && lr.j.total === expTotal &&
             Array.isArray(lr.j.rows) && lr.j.rows.length === 5 && lr.j.page === 1 && lr.j.size === 5,
           lr.status + ' ' + JSON.stringify(lr.j).slice(0, 200));
       } else {
@@ -281,12 +282,12 @@ async function main() {
       const sr = await req('GET', '/api/list?coll=patients&q=' + encodeURIComponent('زبرجد') + '&page=1&size=30', auth);
       m.listSearchMs = sr.ms;
       check(u + ': /api/list patients search finds the seeded patient',
-        sr.status === 200 && sr.j && sr.j.ok === true && sr.j.total >= 1 &&
-          sr.j.rows.some(x => +x.id === 777),
+        sr.status === 200 && sr.j && sr.j.ok === true &&
+          (u === 'doctor' ? sr.j.total === 0 : (sr.j.total >= 1 && sr.j.rows.some(x => +x.id === 777))),
         sr.status + ' ' + JSON.stringify(sr.j).slice(0, 200));
       const p2 = await req('GET', '/api/list?coll=patients&q=&page=2&size=30', auth);
       check(u + ': /api/list patients page=2 is a different slice',
-        p2.status === 200 && p2.j && p2.j.rows.length === 30 && p2.j.page === 2,
+        p2.status === 200 && p2.j && p2.j.rows.length === (u === 'doctor' ? 0 : 30) && p2.j.page === 2,
         p2.status + ' ' + JSON.stringify(p2.j).slice(0, 160));
     }
 
