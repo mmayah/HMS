@@ -1,7 +1,7 @@
 /* مستشفى النحاس التخصصي — نظام إدارة (المرحلة الأولى: المرضى + العيادات + الفواتير والخزنة + المخزون + التقارير)
    نفس أسلوب برامج المستخدم التانية: يشتغل أوفلاين، بيانات على الجهاز، ومستخدمين وصلاحيات محلية. */
 const KEY='hms.v1.demo';
-const APP_VER='0.36.233';
+const APP_VER='0.36.235';
 const APP_BUILD='2026-12-19';
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>{x=Math.round((+x||0)*100)/100;return x.toLocaleString('en-US',{maximumFractionDigits:2})};
@@ -202,7 +202,7 @@ function store(){let s;try{s=JSON.parse(localStorage.getItem(KEY))}catch(e){}
   if(SNAP[t]&&SNAP[t].__n===s[t].length)continue;
   SNAP[t]={};for(const it of s[t])SNAP[t][it.id]=_rowJ(it);
   try{Object.defineProperty(SNAP[t],'__n',{value:s[t].length,enumerable:false,configurable:true,writable:true})}catch(e){}}
- s.patients.forEach(p=>{if(!Array.isArray(p.docs))p.docs=[]});
+ s.patients.forEach(p=>{if(!Array.isArray(p.docs)){try{Object.defineProperty(p,'docs',{value:[],enumerable:false,configurable:true,writable:true})}catch(e){p.docs=[]}}}); /* 0.36.234: docs فاضية تطبيع مش تعديل — enumerable كانت بتخلي 22 ألف مريض «متعدل» وأي حفظ يبعتها كلها فيخنق السيرفر ويقطع الاتصال */
  try{Object.defineProperty(s,'__nhSig',{value:s.__nhPendingSig||'',enumerable:false,configurable:true,writable:true});
      Object.defineProperty(s,'__nhNorm',{value:1,enumerable:false,configurable:true,writable:true});
      delete s.__nhPendingSig}catch(e){}
@@ -281,7 +281,7 @@ const save=s=>{
  try{
   /* دفتر كامل مع كل حفظ على 455 ألف سجل بيجمّد — الفحص على صفحات الحسابات/فحص الدفاتر */
   let _tot2=0;try{for(const t of ARR)_tot2+=(Array.isArray(s[t])?s[t].length:0)}catch(e){}
-  if(_tot2<=60000){try{ledger(s)}catch(e){}}
+  if(_tot2<=60000&&!(window.NH&&NH.lazy&&NH.lazy().length)){try{ledger(s)}catch(e){}} /* 0.36.235: دفتر على عرض جزئي = رفض كاذب */
   const after=(NHLEDGER_BAD||[]).map(b=>b.src+'|'+b.why).sort().join('~');
   if(TXBASE===null)TXBASE=after;
   else if(after&&after!==TXBASE){
@@ -6787,9 +6787,9 @@ function journeyRows(s){const today=TODAY(),rows=new Map();
   else if(a.status==='done')put(a.patient,'accounts',minsSince(a.date,a.time),'خلص الكشف','الحسابات');
   else if(!['cancelled','canceled','no_show'].includes(a.status))put(a.patient,'arrived',minsSince(a.date,a.time),'موعد اليوم '+fmtTime(a.time),'الاستقبال')});
  (s.er||[]).filter(c=>c.date===today&&!erTerminal(c)).forEach(c=>put(c.patient,c.status==='waiting'?'waiting':'doctor',minsSince(c.date,c.arrived),'طوارئ','الطوارئ'));
- (s.orders||[]).filter(o=>!o.deleted&&['new','pending','drawn','inprogress',''].includes(String(o.status||''))).forEach(o=>{
+ (s.orders||[]).filter(o=>!o.deleted&&String(o.date||'').slice(0,10)===today&&['new','pending','drawn','inprogress','requested',''].includes(String(o.status||''))).forEach(o=>{
   const isRad=/rad|أشعة|اشعة/i.test(String(o.kind||o.type||''));put(o.patient,isRad?'rad':'lab',minsSince(String(o.date||today).slice(0,10),o.time||'00:00'),'طلب '+(o.no||o.id),isRad?'الأشعة':'المعمل')});
- (s.rxs||[]).filter(r=>!r.deleted&&['new','pending',''].includes(String(r.status||''))).forEach(r=>put(r.patient,'pharm',minsSince(String(r.date||today).slice(0,10),'00:00'),'روشتة '+(r.no||r.id),'الصيدلية'));
+ (s.rxs||[]).filter(r=>!r.deleted&&String(r.date||'').slice(0,10)===today&&['new','pending',''].includes(String(r.status||''))).forEach(r=>put(r.patient,'pharm',minsSince(String(r.date||today).slice(0,10),'00:00'),'روشتة '+(r.no||r.id),'الصيدلية'));
  (s.invoices||[]).filter(v=>v.date===today&&!v.canceled&&!v.deleted&&invDue(s,v)>0.005).forEach(v=>put(v.patient,'accounts',minsSince(v.date,v.time||'00:00'),'متبقي '+num(invDue(s,v))+' ج','الحسابات'));
  (s.admissions||[]).filter(a=>!a.deleted&&!a.outDate&&!a.discharged).forEach(a=>{if(!rows.has(+a.patient))put(a.patient,'doctor',0,'منوّم داخلي','التمريض')});
  return [...rows.values()].sort((a,b)=>b.since-a.since)}
@@ -6820,9 +6820,9 @@ function smartAlerts(s){const today=TODAY(),out=[];
  const canc={};(s.appts||[]).filter(a=>a.date>=ctAddMonths(today,-1)).forEach(a=>{const d=a.doctor||0;canc[d]=canc[d]||{t:0,c:0};canc[d].t++;if(['cancelled','canceled','no_show'].includes(a.status))canc[d].c++});
  Object.entries(canc).forEach(([d,v])=>{if(v.t>=10&&v.c/v.t>0.3){const doc=(s.doctors||[]).find(x=>+x.id===+d);out.push({k:'doc'+d,t:'نسبة إلغاء/غياب عالية: '+((doc||{}).name||'طبيب'),n:v.c,go:'queue',resp:'إدارة العيادات',detail:Math.round(v.c/v.t*100)+'% من '+v.t+' موعد'})}});
  return out}
-function VAlerts(){const s=store(),list=smartAlerts(s);
+function VAlerts(){const s=store(),list=smartAlerts(s);srvFetchAgg('alerts','');
  return '<div class=mtop><h3>🔔 تنبيهات المدير الذكية</h3><button class="add sm grey" onclick="render()">↻ تحديث</button></div>'
- +'<p class=hint>ملخص صباحي تلقائي من بيانات البرنامج — اللي محتاج تدخل بس، من غير ما تدور في التقارير.</p>'
+ +srvAggStrip()+'<p class=hint>ملخص صباحي تلقائي من بيانات البرنامج — اللي محتاج تدخل بس، من غير ما تدور في التقارير.</p>'
  +(list.length?list.map(a=>'<div class=panel style="border-inline-start:5px solid #c2410c"><b>'+esc(a.t)+'</b> — '+a.n+(a.amt?' · '+num(a.amt)+' ج':'')
    +(a.detail?'<br><small class=hint>'+esc(a.detail)+'</small>':'')+'<br><small>المسؤول: '+esc(a.resp)+'</small> '
    +'<button class="add sm" onclick="go(\''+a.go+'\')">افتح</button></div>').join('')
@@ -7883,7 +7883,7 @@ window.ctContract=async id=>{const s=store(),m=(s.subs||[]).find(x=>!x.deleted&&
  w.document.close();
  m.contractPrintAt=new Date().toISOString();
  try{const p=m.patient?pat(s,m.patient):null;
-  if(p){p.docs=p.docs||[];
+  if(p){if(!Array.isArray(p.docs)||!Object.prototype.propertyIsEnumerable.call(p,'docs')){const _d=Array.isArray(p.docs)?p.docs:[];try{Object.defineProperty(p,'docs',{value:_d,enumerable:true,configurable:true,writable:true})}catch(e){p.docs=_d}}
    if(!p.docs.some(d=>d.kind==='contract'&&+d.ref===+m.id))
     p.docs.push({id:nid(s,'patients'),kind:'contract',ref:+m.id,name:'عقد عضوية '+m.cardNo,at:TODAY(),by:(curUser()||{}).name||''})}
  }catch(e){}
@@ -9415,13 +9415,13 @@ const PAGE_COLLS={patients:['patients'],queue:['appts','patients'],reception:['a
  nursing:['admissions','patients','orders','rxs','charges'],er:['er','patients','invoices','charges'],
  or:['surgeries','patients','admissions'],orders:['orders','patients'],lab:['orders','patients'],rad:['orders','patients'],
  pharmacy:['rxs','patients','invoices','moves'],stock:['moves'],materials:['moves','expenses'],
- invoices:['invoices','pays','patients','charges'],accounts:['invoices','pays','expenses','claims','charges','moves'],
- reports:['invoices','pays','expenses','claims','charges','patients','appts','moves','admissions','orders'],
- kpi:['invoices','pays','expenses','appts','admissions','orders','er','surgeries'],
+ invoices:['invoices','pays','patients'],accounts:[],
+ reports:[], /* 0.36.235: إجماليات التقارير من السيرفر /api/agg — التاريخ ما بينزلش */
+ kpi:[],
  insurance:['invoices','claims','patients'],claims:['claims','invoices','patients'],
  hr:['att'],payroll:['att','attPunch'],att:['att','attPunch'],attimp:['att','attPunch'],
- journey:['appts','er','orders','rxs','invoices','admissions','patients'],
- alerts:['invoices','orders','er','admissions','claims','moves','patients'],
+ journey:[], /* 0.36.234: رحلة النهاردة من شريحة اليوم بس — تحميل تاريخ 200 ألف سجل عشان لوحة اليوم كان بيخنق الجهاز والسيرفر */
+ alerts:[], /* تنبيهات من تجميعات السيرفر + شريحة اليوم */
  wacenter:['appts','orders','rxs','patients','invoices'],shiftclose:['invoices','pays','appts','admissions','er'],
  reorder:['moves'],scan:['patients','rxs','admissions'],incubators:['admissions','patients'],
  quality:['orders'],activity:['audit'],einvoice:['eiDocs','invoices'],banks:['pays','expenses'],
@@ -9433,7 +9433,7 @@ function lazyNeed(r){
   const lazy=NH.lazy();if(!lazy.length)return [];
   let need;
   if(/^(patient-|patacc-|med-|band-|chg-)/.test(r))need=['patients','invoices','pays','appts','orders','rxs','charges','admissions','surgeries','er'];
-  else if(/^inv-/.test(r))need=['invoices','pays','patients','charges'];
+  else if(/^inv-/.test(r))need=[];
   else if(/^(rx-|rxnew-)/.test(r))need=['rxs','patients','invoices','moves'];
   else if(/^(lab-|order-)/.test(r))need=['orders','patients','invoices','charges'];
   else if(r.indexOf('g-')===0)need=[];
@@ -9441,6 +9441,37 @@ function lazyNeed(r){
   else need=lazy.slice();   /* صفحة مش مربوطة: الصحّة قبل السرعة */
   return need.filter(c=>lazy.indexOf(c)>=0);
  }catch(e){return []}}
+
+/* 0.36.235 phase-2: قوائم ثقيلة من السيرفر صفحة صفحة + إجماليات سيرفر.
+   المتصفح ما بيحتفظش بمجموعة ثقيلة كاملة أبدًا. */
+window.__SRV={};
+function srvMode(c){try{return !!(window.NH&&NH.list&&NH.lazy&&NH.lazy().indexOf(c)>=0)}catch(e){return false}}
+function srvFetch(key,fn){const cur=window.__SRV[key];
+ if(cur&&(cur.loading||cur.done))return;
+ window.__SRV[key]={loading:1};
+ Promise.resolve().then(fn).then(()=>{window.__SRV[key].loading=0;window.__SRV[key].done=1;render()})
+ .catch(()=>{window.__SRV[key]={err:1};render()})}
+function srvPatientsKey(){return 'pat|'+patQ+'|'+patGov+'|'+patMarkaz+'|'+listLim('patients')}
+function srvFetchPatients(){if(!srvMode('patients'))return;const key=srvPatientsKey();
+ srvFetch(key,async()=>{const r=await NH.list('patients',{q:patQ,gov:patGov,markaz:patMarkaz,page:1,size:listLim('patients'),sort:'name'});
+  window.__SRV[key]={rows:r.rows||[],total:r.total||0}})}
+function srvInvoicesKey(){return 'inv|'+invQ+'|'+invMonth+'|'+invSt+'|'+listLim('invoices')}
+function srvFetchInvoices(){if(!srvMode('invoices'))return;const key=srvInvoicesKey();
+ srvFetch(key,async()=>{const from=invMonth?invMonth+'-01':'',to=invMonth?invMonth+'-31':'';
+  const r=await NH.list('invoices',{q:invQ,from,to,page:1,size:listLim('invoices'),agg:1});
+  const pids=[...new Set((r.rows||[]).map(v=>+v.patient).filter(Boolean))];
+  await Promise.all(pids.slice(0,60).map(id=>NH.record('patients',id).catch(()=>null)));
+  await NH.list('pays',{page:1,size:200}).catch(()=>null);
+  window.__SRV[key]={rows:r.rows||[],total:r.total||0,agg:r.agg||null}})}
+function srvFetchAgg(kind,month){if(!window.NH||!NH.agg)return;const key='agg|'+kind+'|'+(month||'');
+ srvFetch(key,async()=>{await NH.agg(kind,month);window.__SRV[key]={agg:window.__NH_AGG}})}
+function srvAggStrip(){const a=window.__NH_AGG;if(!a)return '';
+ return '<div class=cards><div class=card><small>فواتير الشهر (سيرفر)</small><b>'+(a.invoices?a.invoices.live:0)+'</b></div>'
+ +'<div class=card><small>إجمالي الشهر</small><b>'+num(a.invoices?a.invoices.total:0)+' <small>ج</small></b></div>'
+ +'<div class=card><small>المتبقي</small><b class=over>'+num(a.invoices?a.invoices.due:0)+' <small>ج</small></b></div>'
+ +'<div class=card><small>تحصيلات الشهر</small><b>'+num(a.paysMonth||0)+' <small>ج</small></b></div>'
+ +'<div class=card><small>طلبات مفتوحة</small><b>'+(a.ordersOpen||0)+'</b></div>'
+ +'<div class=card><small>طوارئ مفتوحة</small><b>'+(a.erOpen||0)+'</b></div></div>'}
 function go(r){if(PD){const _pp=String(PD.pid);PD=null;
  /* 0.36.147: أي إجراء اتعمل من درج ملف المريض يرجّع لنفس الملف */
  if(/^(patacc|patient|or|adm|inv|prepay|rx|chg)-/.test(String(r))||['inpatient','or','queue','invoices','orders','pharmacy'].indexOf(String(r))>=0)r='patient-'+_pp;}
@@ -9455,6 +9486,31 @@ function go(r){if(PD){const _pp=String(PD.pid);PD=null;
   if(_app)_app.innerHTML='<div class="gate"><h2>🏥 بيحمّل بيانات الصفحة…</h2><p class="hint">شريط التقدم فوق بيوريك النسبة — باقي البرنامج شغال عادي.</p></div>';
   NH.ensure(_need).then(()=>{if(route===r)render()});
   window.scrollTo(0,0);return}
+ /* تفاصيل/تجميعات من السيرفر قبل الرسم — سجلات الصفحة بس */
+ try{
+  const _pm=r.match(/^(?:patient|patacc|med|band|chg)-(\d+)$/);
+  const _im=r.match(/^inv-(\d+)$/);
+  if(_pm&&window.NH&&NH.list){const pid=+_pm[1],key='patfile|'+pid;
+   if(!(window.__SRV[key]&&window.__SRV[key].done)){srvFetch(key,async()=>{
+     await NH.record('patients',pid).catch(()=>null);
+     for(const c of ['invoices','appts','orders','rxs','admissions','surgeries','er','charges'])
+       await NH.list(c,{patient:pid,page:1,size:100}).catch(()=>null);
+     await NH.list('pays',{page:1,size:200}).catch(()=>null);
+     window.__SRV[key]={done:1}});
+    const _app=document.getElementById('app');
+    if(_app)_app.innerHTML='<div class="gate"><h2>🏥 بيحمّل ملف المريض…</h2></div>';
+    window.scrollTo(0,0);return}}
+  if(_im&&window.NH&&NH.record){const iid=+_im[1],key='invfile|'+iid;
+   if(!(window.__SRV[key]&&window.__SRV[key].done)){srvFetch(key,async()=>{
+     const v=await NH.record('invoices',iid).catch(()=>null);
+     if(v&&v.patient)await NH.record('patients',+v.patient).catch(()=>null);
+     await NH.list('pays',{invoice:iid,page:1,size:100}).catch(()=>null);
+     window.__SRV[key]={done:1}});
+    const _app=document.getElementById('app');
+    if(_app)_app.innerHTML='<div class="gate"><h2>🏥 بيحمّل الفاتورة…</h2></div>';
+    window.scrollTo(0,0);return}}
+  if(['reports','kpi','accounts','alerts'].includes(r))srvFetchAgg(r,typeof repMonth!=='undefined'?repMonth:'');
+ }catch(e){}
  render();window.scrollTo(0,0)}
 window.addEventListener('popstate',function(ev){
  if(!curUser())return;
@@ -10085,11 +10141,14 @@ window.printPatients=()=>{
   signs:moneySigns('موظف الاستقبال',['مدير المستشفى: (توقيع)'])}),'قايمة المرضى')};
 function VPatients(){const s=store();
  if(window.__patTab==='ct')return VPatMemberships(s);
+ srvFetchPatients();
+ const _srvP=srvMode('patients')?window.__SRV[srvPatientsKey()]:null;
  const q=patQ.trim().toLowerCase();
  /* HMS: الدكتور يرى مرضاه فقط دايمًا — حتى مع البحث، وغير المربوط قايمته فاضية */
  let list=s.patients.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
  if((curUser()||{}).role==='doctor')list=list.filter(p=>patOfDoc(s,p.id));
- const _scopedN=list.length;
+ const _scopedN=(_srvP&&_srvP.rows&&!patSubsOnly&&(curUser()||{}).role!=='doctor')?_srvP.total:list.length;
+ if(_srvP&&_srvP.rows&&!patSubsOnly&&(curUser()||{}).role!=='doctor')list=_srvP.rows.slice();
  if(patGov)list=list.filter(p=>p.gov===patGov);
  if(patMarkaz)list=list.filter(p=>p.markaz===patMarkaz);
  const _subOf=pid=>(store().subs||[]).find(m=>!m.deleted&&+m.patient===+pid&&ctStatus(m)!=='canceled')||null;
@@ -10128,7 +10187,7 @@ function VPatients(){const s=store();
    +'<td dir=ltr>'+esc(demoPhone(p)||'')+'</td><td>'+(age(p.birth)||'')+'</td><td><small>'+esc(locTxt(p))+'</small></td>'
    +'<td'+(bal>0?' class=over':'')+'>'+(bal?'عليه '+num(bal)+' ج':'لا يوجد متبقي')+'</td>'
    +'<td class=noprint><button class="add sm" onclick="go(\'patient-'+p.id+'\')">الملف</button></td></tr>'}).join('')+'</table>'
-  +moreBar('patients',Math.min(listLim('patients'),list.length),list.length,'مريض');
+  +moreBar('patients',Math.min(listLim('patients'),list.length),(_srvP&&_srvP.total!=null&&!patSubsOnly?_srvP.total:list.length),'مريض');
  return h}
 window.patToggleSubs=()=>{patSubsOnly=patSubsOnly?0:1;LIST_LIM.patients=30;render()};
 window.patSearch=v=>{patQ=v;LIST_LIM.patients=30;render();
@@ -11255,6 +11314,8 @@ let chgCatPrice=0, chgSvc=0;
 /* 0.36.150: الروشتة المفتوحة في درج الصرف */
 let rxOpenId=0;
 function VInvoices(){const s=store();
+ srvFetchInvoices();
+ const _srvI=srvMode('invoices')?window.__SRV[srvInvoicesKey()]:null;
  const q=invQ.trim().toLowerCase();
  let list=s.invoices.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.id-a.id);
  if(invMonth)list=list.filter(v=>mkey(v.date)===invMonth);
@@ -11264,16 +11325,18 @@ function VInvoices(){const s=store();
  if(invSt==='due')list=list.filter(v=>invLive(v)&&invDue(s,v)>0);
  if(invSt==='paid')list=list.filter(v=>invLive(v)&&invDue(s,v)<=0);
  /* HMS: الإجماليات والعدد والباقي على الفواتير الحيّة بس — الملغية معلّمة في الصفوف وخارج الحساب */
+ if(_srvI&&_srvI.rows)list=_srvI.rows.slice();
  const _liveList=list.filter(invLive),_cancList=list.filter(v=>!invLive(v));
- const tot=_liveList.reduce((t,v)=>t+invTotal(v),0),due=_liveList.reduce((t,v)=>t+invDue(s,v),0);
+ const _agg=_srvI&&_srvI.agg;
+ const tot=_agg?_agg.total:_liveList.reduce((t,v)=>t+invTotal(v),0),due=_agg?_agg.due:_liveList.reduce((t,v)=>t+invDue(s,v),0);
  let h='<div class=mtop><h3>🧾 الفواتير</h3>'+(canAct('invNew')?'<button class=add onclick="invDraft=null;invPid=null;go(\'inv-new\')">➕ فاتورة جديدة</button>':'')+'</div>';
  const _invFlt=[invQ?'بحث: '+invQ:'',invMonth?'الشهر: '+mname(invMonth):'',invSt==='due'?'عليها باقي':(invSt==='paid'?'مدفوعة':'')].filter(Boolean);
  h+='<div class="filters sticky-filters"><input placeholder="رقم الفاتورة أو اسم المريض" aria-label="بحث برقم الفاتورة أو اسم المريض أو رقم العضوية" value="'+esc(invQ)+'" oninput="deb(\'invSearch\',this.value)">'
   +'<select class=inv-month aria-label="شهر الفواتير" onchange="invSetMonth(this.value)">'+monthOpts(s,invMonth)+'</select>'
   +'<select aria-label="حالة سداد الفاتورة" onchange="invSetSt(this.value)"><option value="">كل الحالات</option><option value="due" '+(invSt==='due'?'selected':'')+'>عليها باقي</option><option value="paid" '+(invSt==='paid'?'selected':'')+'>مدفوعة</option></select>'
   +(_invFlt.length?'<button class="add sm grey" onclick="invClearFilters()" aria-label="مسح بحث وفلاتر الفواتير">✕ مسح</button><span class=flt-active>فلاتر مفعّلة ('+_invFlt.length+'): '+esc(_invFlt.join(' · '))+'</span>':'')+'</div>';
- h+='<div class=cards><div class=card><small>عدد الفواتير</small><b>'+_liveList.length+'</b>'
-  +(_cancList.length?'<small class=hint>من غير '+_cancList.length+' ملغية ('+num(_cancList.reduce((t,v)=>t+invTotal(v),0))+' ج خارج الإجماليات)</small>':'')+'</div>'
+ h+='<div class=cards><div class=card><small>عدد الفواتير</small><b>'+(_agg?_agg.live:_liveList.length)+'</b>'
+  +((_agg?_agg.cancelled:_cancList.length)?'<small class=hint>من غير '+(_agg?_agg.cancelled:_cancList.length)+' ملغية ('+num(_agg?_agg.cancelledTotal:_cancList.reduce((t,v)=>t+invTotal(v),0))+' ج خارج الإجماليات)</small>':'')+'</div>'
   +'<div class=card><small>الإجمالي</small><b>'+num(tot)+' <small>ج</small></b></div>'
   +'<div class=card><small>الباقي على المرضى</small><b class="'+(due?'over':'')+'">'+num(due)+' <small>ج</small></b></div></div>';
  if(!list.length)h+=emptyBox('🧾','لا يوجد فواتير في الفترة دي','جرّب توسّع الفترة، أو اعمل فاتورة جديدة من شاشة الفواتير.');
@@ -11285,7 +11348,7 @@ function VInvoices(){const s=store();
    +'<td>'+num(x.total)+'</td><td>'+num(x.comp)+'</td><td>'+num(x.paid)+'</td><td>'+num(x.credits)+'</td>'
    +'<td'+(x.due>0.009?' class=over':'')+'>'+num(x.remaining)+(x.overpaid>0?' <small class=hint>(زيادة '+num(x.overpaid)+')</small>':'')+'</td>'
    +'<td><button class="add sm" onclick="go(\'inv-'+v.id+'\')">عرض</button></td></tr>'}).join('')+'</table>'
-  +moreBar('invoices',Math.min(listLim('invoices'),list.length),list.length,'فاتورة')}
+  +moreBar('invoices',Math.min(listLim('invoices'),list.length),(_srvI&&_srvI.total!=null?_srvI.total:list.length),'فاتورة')}
  return h}
 function monthOpts(s,cur){const set=new Set(s.invoices.map(v=>mkey(v.date)).filter(Boolean));set.add(TODAY().slice(0,7));
  return [...set].sort().reverse().map(m=>'<option value="'+m+'" '+(m===cur?'selected':'')+'>'+mname(m)+'</option>').join('')+'<option value="" '+(cur===''?'selected':'')+'>كل الشهور</option>'}
@@ -13039,13 +13102,13 @@ function printInsReport(month){const s=store();month=month||MONTH();
 /* ===== التقارير والخزنة ===== */
 let repMonth=TODAY().slice(0,7),repFrom='',repTo='',closeCash='';
 const monthOf=d=>String(d).slice(0,7);
-function VReports(){const s=store(),t=TODAY(),m=repMonth;
+function VReports(){const s=store(),t=TODAY(),m=repMonth;srvFetchAgg('reports',m);const _agg=(window.__NH_AGG&&window.__NH_AGG.month===m)?window.__NH_AGG:null;
  const inM=d=>monthOf(d)===m;
  const invM=s.invoices.filter(v=>invLive(v)&&inM(v.date));
  /* 0.36.8: إيرادات الفواتير بدون ضريبة القيمة المضافة (نفس أساس الحسابات) — فواتير حيّة بس */
- const sales=invM.reduce((x,v)=>x+r2(invTotal(v)-(+v.vat||0)),0);
- const _cfM=cashIn(s,null,m),collM=_cfM.net;
- const _exM=expSplit(s,e=>inM(e.date)),expM=_exM.cash,expCreditM=_exM.credit;
+ let sales=invM.reduce((x,v)=>x+r2(invTotal(v)-(+v.vat||0)),0); if(_agg&&_agg.invoices)sales=_agg.invoices.total;
+ const _cfM=cashIn(s,null,m); let collM=_cfM.net; if(_agg)collM=_agg.paysMonth||0;
+ const _exM=expSplit(s,e=>inM(e.date)); let expM=_exM.cash; const expCreditM=_exM.credit; if(_agg)expM=_agg.expensesMonth||0;
  const invT=s.invoices.filter(v=>v.date===t),_exT=expSplit(s,e=>e.date===t),expT=_exT.cash;
  const expRowsT=(s.expenses||[]).filter(e=>e.date===t&&isCashExp(e));
  /* 0.36.153: refsT كانت مستخدمة قبل تعريفها → شاشة التقارير كانت بتقع */
@@ -13054,10 +13117,10 @@ function VReports(){const s=store(),t=TODAY(),m=repMonth;
  const collT=cashIn(s,t).net;
  const creditT=insDue(s);
  const expTSum=r2(expT);
- const dues=patDues(s);
+ let dues=patDues(s); if(_agg&&_agg.invoices)dues=_agg.invoices.due;
  let h='<div class=mtop><h3>📊 التقارير</h3><div class=fbtns style="margin:0">'
   +'<button class="add sm" style="white-space:nowrap" onclick="go(\'datagaps\')">🔎 بيانات ناقصة</button>'
-  +'<select onchange="repSet(this.value)">'+monthOpts(s,m)+'</select></div></div>';
+  +'<select onchange="repSet(this.value)">'+monthOpts(s,m)+'</select></div></div>'+srvAggStrip();
  h+='<div class=cards><div class=card><small>إيرادات فواتير '+mname(m)+'</small><b>'+num(sales)+'</b><small class=hint>'+invM.length+' فاتورة حيّة (من غير الملغية)</small></div>'
   +'<div class=card><small>تحصيل الدرج (نقدي) '+mname(m)+'</small><b>'+num(collM)+'</b><small class=hint>تحصيل البنك '+num(_cfM.bankNet)+' ج · إجمالي التحصيل '+num(_cfM.totalNet)+' ج</small></div>'
   +'<div class=card><small>مصاريف الدرج '+mname(m)+'</small><b class="'+(expM?'over':'')+'">'+num(expM)+'</b>'
@@ -15361,7 +15424,7 @@ function VAcc(){const s=store(),m=repMonth,r=accRange(m);
   +(canAct('expense')?'<button class="add sm" onclick="go(\'exp-new\')">➕ تسجيل مصروف</button>':'')
   +(canAct('closeDay')?'<button class="add sm grey" onclick="closeDay()">🧾 إقفال اليوم</button>':'')
   +(canPage('suppliers')?'<button class="add sm grey" onclick="go(\'suppliers\')">💳 دفعات الموردين</button>':'')
-  +'<select onchange="repSet(this.value)">'+monthOpts(s,m)+'</select></div></div>';
+  +'<select onchange="repSet(this.value)">'+monthOpts(s,m)+'</select></div></div>'+srvAggStrip();
  h+=_pendHTML;
  /* 0.36.149: داشبورد اليوم — مدفوعات ومصروفات وصافي */
  {const _td=TODAY();
